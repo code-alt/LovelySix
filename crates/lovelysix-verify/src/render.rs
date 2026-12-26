@@ -1,6 +1,6 @@
 //! Offline rendering helpers.
 
-use lovelysix_dsp::{LayerParams, NoteId, Oversampling, SynthLayer};
+use lovelysix_dsp::{LayerParams, NoteId, Oversampling, SynthLayer, Transport};
 use std::path::Path;
 
 pub const RATE: f32 = 48_000.0;
@@ -51,6 +51,15 @@ pub fn layer(p: &LayerParams, os: Oversampling) -> SynthLayer {
     s
 }
 
+/// Renders one stretch of `out` with no host transport.
+pub fn play(s: &mut SynthLayer, out: &mut Stereo, range: std::ops::Range<usize>) {
+    s.process(
+        &mut out.left[range.clone()],
+        &mut out.right[range],
+        &Transport::default(),
+    );
+}
+
 /// Plays `notes` for `hold` seconds, then lets them release for `tail` seconds.
 pub fn chord(p: &LayerParams, os: Oversampling, notes: &[u8], hold: f32, tail: f32) -> Stereo {
     let mut s = layer(p, os);
@@ -59,11 +68,12 @@ pub fn chord(p: &LayerParams, os: Oversampling, notes: &[u8], hold: f32, tail: f
     }
     let held = (hold * RATE) as usize;
     let mut out = Stereo::silence(held + (tail * RATE) as usize);
-    s.process(&mut out.left[..held], &mut out.right[..held]);
+    play(&mut s, &mut out, 0..held);
     for n in notes {
         s.note_off(NoteId::new(0, *n));
     }
-    s.process(&mut out.left[held..], &mut out.right[held..]);
+    let end = out.left.len();
+    play(&mut s, &mut out, held..end);
     out
 }
 

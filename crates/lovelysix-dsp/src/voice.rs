@@ -1,13 +1,18 @@
-//! One voice up to the low-pass filter: two oscillators, mixer, high-pass and the control
+//! One voice up to the low-pass filter: modulators, two oscillators, mixer, high-pass and the control
 //! signals for the filter and amplifier. A binaural note uses two voices, one per ear, that share
 //! nothing but the note.
 
-use crate::env::Envelope;
+use crate::env::{EnvSettings, Envelope};
 use crate::filter::{self, HighPass, HighPassFilter, Lanes};
-use crate::math::{exp2, lerp, tan, Rng};
+use crate::lfo::{self, Lfo2, Position};
+use crate::math::{exp2, exp2x4, lerp, tan, Rng};
+use crate::matrix::{Dest, Routing, Source, DESTS, SOURCES};
 use crate::osc::{Dds1, Dds1Shape, Dds2, LANES, SUPER_SPREAD};
 use crate::oversample::MAX_FACTOR;
-use crate::params::{Ctl, Dds2Mode, Frame, LayerParams, SuperMode, VcaEnv};
+use crate::params::{
+    Ctl, Dds2Mode, Env1Mode, FilterEnv, Frame, LayerParams, Lfo1Audio, Lfo1Mode, Lfo1Range,
+    Lfo2Trigger, SpreadSource, SuperMode, VcaEnv,
+};
 use crate::wavetable::WaveBank;
 use crate::BLOCK;
 
@@ -18,15 +23,23 @@ const CROSS_MOD_RANGE: f32 = 4.0;
 /// Linear FM index at full fader.
 const LINEAR_FM_INDEX: f32 = 8.0;
 const GATE_RELEASE_SECONDS: f32 = 0.35;
+const MAX_CUTOFF_OCTAVE: f32 = 14.45;
 
 /// Block-wide values shared by every voice.
 pub struct Context<'a> {
     pub params: &'a LayerParams,
     pub frames: &'a [Frame],
+    pub routing: &'a Routing,
     pub bank: &'a WaveBank,
     /// Host sample rate.
     pub rate: f32,
     pub oversampling: usize,
+    pub binaural: bool,
+    /// LFO 1 rate before per-voice modulation. Ignored in the TRACK range.
+    pub lfo1_hz: f32,
+    /// Position of the free-running LFO 1 at the start of the block.
+    pub lfo1_position: Position,
+    pub lfo2_phase: f32,
 }
 
 /// What four voices hand to the filter bank: one lane per voice.
@@ -78,6 +91,46 @@ struct Tolerance {
     gain: f32,
 }
 
+/// Per-note controllers, from MPE or host note expression.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Expression {
+    /// Semitones.
+    pub tuning: f32,
+    /// `0..=1`.
+    pub pressure: f32,
+    /// `-1..=1`, 0 at rest.
+    pub slide: f32,
+    /// Linear.
+    pub gain: f32,
+    /// `-1..=1`.
+    pub pan: f32,
+}
+
+impl Default for Expression {
+    fn default() -> Self {
+        Self {
+            tuning: 0.0,
+            pressure: 0.0,
+            slide: 0.0,
+            gain: 1.0,
+            pan: 0.0,
+        }
+    }
+}
+
+/// How a voice should begin a note.
+#[derive(Clone, Copy, Debug)]
+pub struct Start {
+    pub note: f32,
+    pub velocity: f32,
+    /// Semitone offset within a unison stack, and that stack's gain.
+    pub offset: f32,
+    pub gain: f32,
+    pub expression: Expression,
+    /// Shared by both voices of a pair so their random LFOs agree.
+    pub seed: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Voice {
     /// 0 for the left ear, 1 for the right.
@@ -85,18 +138,28 @@ pub struct Voice {
     dds1: Dds1,
     dds2: Dds2,
     high_pass: HighPassFilter,
+    env1: Envelope,
     env2: Envelope,
+    /// Stands in for ENV 2 at the amplifier in the fixed-envelope positions.
+    gate_env: Envelope,
+    lfo1: Position,
+    lfo1_seed: u32,
+    lfo2: Lfo2,
+    /// Latest modulator outputs, for destinations that update at the host rate.
+    lfo1_out: f32,
+    dds2_out: f32,
     /// Current and destination note number, for glide.
     pitch: f32,
     pitch_target: f32,
-    /// Offset of this voice within a unison stack, in semitones.
     stack_offset: f32,
     stack_gain: f32,
     velocity: f32,
-    gate: bool,
+    expression: Expression,
+    expression_target: Expression,
     active: bool,
     restart_dds2: bool,
     amp: f32,
+    pan: f32,
     tolerance: Tolerance,
     drift: [f32; 2],
     drift_target: [f32; 2],
@@ -119,16 +182,25 @@ impl Voice {
             dds1: Dds1::new(rng.next_u32()),
             dds2: Dds2::new(rng.next_u32()),
             high_pass: HighPassFilter::default(),
+            env1: Envelope::new(rate),
             env2: Envelope::new(rate),
+            gate_env: Envelope::new(rate),
+            lfo1: 0,
+            lfo1_seed: 0,
+            lfo2: Lfo2::default(),
+            lfo1_out: 0.0,
+            dds2_out: 0.0,
             pitch: 60.0,
             pitch_target: 60.0,
             stack_offset: 0.0,
             stack_gain: 1.0,
             velocity: 1.0,
-            gate: false,
+            expression: Expression::default(),
+            expression_target: Expression::default(),
             active: false,
             restart_dds2: false,
             amp: 0.0,
+            pan: 0.0,
             tolerance,
             drift: [rng.bipolar(), rng.bipolar()],
             drift_target: [rng.bipolar(), rng.bipolar()],
@@ -141,20 +213,52 @@ impl Voice {
         self.active
     }
 
+    /// Pan position of this voice at the end of the last block, `-1..=1`.
+    pub fn pan(&self) -> f32 {
+        self.pan
+    }
+
+    /// Latest LFO 1 and ENV 1 values, for the panel lights.
+    pub fn lights(&self) -> (f32, f32) {
+        (self.lfo1_out, self.env1.level())
+    }
+
     /// Starts or restarts the voice. State is kept, so stealing a sounding voice does not click.
-    pub fn start(&mut self, note: f32, velocity: f32, offset: f32, gain: f32, p: &LayerParams) {
-        self.retune(note, p);
-        self.stack_offset = offset;
-        self.stack_gain = gain;
-        self.velocity = velocity;
-        self.gate = true;
+    pub fn start(&mut self, s: &Start, cx_lfo1: Position, lfo2_phase: f32, p: &LayerParams) {
+        let fresh = !self.active;
+        self.retune(s.note, p);
+        self.stack_offset = s.offset;
+        self.stack_gain = s.gain;
+        self.velocity = s.velocity;
+        self.expression_target = s.expression;
+        if fresh {
+            self.expression = s.expression;
+            self.pan = s.expression.pan;
+        }
         self.active = true;
-        self.restart_dds2 = true;
+        if fresh {
+            self.dds2.reset();
+        } else {
+            self.restart_dds2 = true;
+        }
         if p.dds1.super_mode == SuperMode::Half {
             self.dds1.reset_phase();
         }
+        match p.lfo1.mode {
+            Lfo1Mode::Free => {
+                self.lfo1 = cx_lfo1;
+                self.lfo1_seed = 0;
+            }
+            Lfo1Mode::Once | Lfo1Mode::Reset => {
+                self.lfo1 = 0;
+                self.lfo1_seed = s.seed;
+            }
+        }
+        self.lfo2.restart(lfo2_phase);
         self.configure(p);
+        self.env1.gate_on();
         self.env2.gate_on();
+        self.gate_env.gate_on();
     }
 
     /// Changes pitch without touching the envelopes.
@@ -165,42 +269,56 @@ impl Voice {
         }
     }
 
+    pub fn express(&mut self, e: Expression) {
+        self.expression_target = e;
+    }
+
     pub fn release(&mut self) {
-        self.gate = false;
+        self.env1.gate_off();
         self.env2.gate_off();
+        self.gate_env.gate_off();
     }
 
     /// Fades out within a few milliseconds.
     pub fn choke(&mut self) {
-        self.gate = false;
+        self.env1.gate_off();
         self.env2.choke(0.006);
+        self.gate_env.choke(0.006);
     }
 
     pub fn silence(&mut self) {
-        self.gate = false;
         self.active = false;
+        self.restart_dds2 = false;
         self.amp = 0.0;
+        self.env1.reset();
         self.env2.reset();
+        self.gate_env.reset();
         self.high_pass = HighPassFilter::default();
     }
 
     fn configure(&mut self, p: &LayerParams) {
         let skew = 1.0 + 0.05 * self.tolerance.time * p.voice.drift;
-        let mut s = match p.vca.env {
-            VcaEnv::Env2 => p.env2,
-            VcaEnv::Gate => crate::env::EnvSettings {
-                release: 0.003,
-                ..Default::default()
-            },
-            VcaEnv::GateRelease => crate::env::EnvSettings {
-                release: GATE_RELEASE_SECONDS,
-                ..Default::default()
-            },
+        let with_skew = |mut s: EnvSettings, fall: f32| {
+            s.attack *= skew;
+            s.decay *= skew * fall;
+            s.release *= skew * fall;
+            s
         };
-        s.attack *= skew;
-        s.decay *= skew;
-        s.release *= skew;
-        self.env2.configure(s);
+        // Up an octave, full key tracking halves the fall times.
+        let fall = exp2(-p.env1_keytrack.value() * (self.pitch_target - 60.0) / 12.0);
+        let mut one = with_skew(p.env1, fall);
+        one.looped = p.env1_mode == Env1Mode::Loop;
+        self.env1.configure(one);
+        self.env2.configure(with_skew(p.env2, 1.0));
+        let release = if p.vca.env == VcaEnv::Gate {
+            0.003
+        } else {
+            GATE_RELEASE_SECONDS
+        };
+        self.gate_env.configure(EnvSettings {
+            release,
+            ..EnvSettings::default()
+        });
     }
 
     /// Slow random wander, a new destination every second or so.
@@ -222,9 +340,11 @@ impl Voice {
         let os = cx.oversampling;
         let os_rate = cx.rate * os as f32;
         let n = cx.frames.len();
+        let seconds = 1.0 / cx.rate;
         self.configure(p);
-        self.wander(n as f32 / cx.rate);
+        self.wander(n as f32 * seconds);
 
+        // Component differences.
         let drift = p.voice.drift;
         let mirror = if self.side == 0 { 1.0 } else { -1.0 };
         let detune_cents = drift * (1.6 * self.tolerance.pitch + 1.8 * self.drift[0]);
@@ -235,19 +355,53 @@ impl Voice {
         let loudness = 1.0 - dyn_amount + dyn_amount * self.velocity * self.velocity;
         let velocity_cutoff = dyn_amount * (self.velocity - 0.8) * 2.0;
 
+        // Switch positions.
+        let stacked = p.dds1.super_mode != SuperMode::Off;
         let shape = Dds1Shape {
             wave: p.dds1.wave,
-            stacked: p.dds1.super_mode != SuperMode::Off,
+            stacked,
         };
-        let super_depth = match p.dds1.super_mode {
-            SuperMode::Off => 0.0,
-            SuperMode::Half => 0.5,
-            SuperMode::Full => 1.0,
+        let super_depth = if p.dds1.super_mode == SuperMode::Half {
+            0.5
+        } else {
+            1.0
         };
         let lfo_range = p.dds2.octave.is_none();
         let sync = p.dds2.mode == Dds2Mode::Sync && !lfo_range;
         let sub = lfo_range && p.dds2.mode == Dds2Mode::XFade;
         let crossfade = p.dds2.mode == Dds2Mode::XFade && !lfo_range;
+        let linear = p.dds_mod.cross_mod_linear;
+        let (mod1, mod2) = p.dds_mod.pitch_target.gains();
+        let (vib1, vib2) = p.lfo2.pitch_target.gains();
+        let (bend1, bend2) = p.bend.target.gains();
+        let (spread_lfo, spread_env) = match p.dds_mod.spread_source {
+            SpreadSource::Lfo1 => (1.0, 0.0),
+            SpreadSource::Both => (1.0, 1.0),
+            SpreadSource::Env1 => (0.0, 1.0),
+        };
+        let (filter_env1, filter_env2) = match p.vcf.env_source {
+            FilterEnv::Env1 => (1.0, 0.0),
+            FilterEnv::Both => (1.0, 1.0),
+            FilterEnv::Env2 => (0.0, 1.0),
+        };
+        let polarity = if p.env1_mode == Env1Mode::Inverted {
+            -1.0
+        } else {
+            1.0
+        };
+        let audio1 = if p.lfo1.audio == Lfo1Audio::Dds1 {
+            1.0
+        } else {
+            0.0
+        };
+        let audio2 = if p.lfo1.audio == Lfo1Audio::Dds2 {
+            1.0
+        } else {
+            0.0
+        };
+        let once = p.lfo1.mode == Lfo1Mode::Once;
+        let bipolar = lfo::is_bipolar(p.lfo1.wave);
+
         let hz_to_inc = 1.0 / os_rate;
         let base_octave = (440.0f32 * hz_to_inc).log2();
         let glide_step = if p.voice.glide < 1.0e-3 {
@@ -256,29 +410,115 @@ impl Voice {
             12.0 / (p.voice.glide * cx.rate)
         };
         let max_g = tan(std::f32::consts::PI * (22_000.0f32 / os_rate).min(0.24));
+        let track_ratio = lfo::lfo1_ratio(p.lfo1.rate);
+        let tracking = p.lfo1.range == Lfo1Range::Track;
+
+        let gains = &cx.routing.gain;
+        let live = &cx.routing.live;
+        let lfo1_row = &gains[Source::Lfo1 as usize];
+        let dds2_row = &gains[Source::Dds2 as usize];
+        let rate_modulated = (0..SOURCES).any(|s| gains[s][Dest::Lfo1Rate as usize] != 0.0);
+        if p.lfo1.mode == Lfo1Mode::Free && !rate_modulated && !tracking {
+            // Every voice reads the same free-running LFO.
+            self.lfo1 = cx.lfo1_position;
+        }
+        let expression_coef = crate::math::one_pole_coef(0.006, cx.rate);
 
         let mut index = 0;
         for (frame, f) in cx.frames.iter().enumerate() {
             let ctl = |c: Ctl| f[c as usize];
+
+            let goal = &self.expression_target;
+            let e = &mut self.expression;
+            e.tuning += (goal.tuning - e.tuning) * expression_coef;
+            e.pressure += (goal.pressure - e.pressure) * expression_coef;
+            e.slide += (goal.slide - e.slide) * expression_coef;
+            e.gain += (goal.gain - e.gain) * expression_coef;
+            e.pan += (goal.pan - e.pan) * expression_coef;
+            let e = *e;
+
             let gap = self.pitch_target - self.pitch;
             self.pitch += gap.clamp(-glide_step, glide_step);
-
             let note = self.pitch + self.stack_offset + detune_cents * 0.01;
-            let octave = (note - 69.0) / 12.0 + base_octave;
-            let inc1 = exp2(octave + p.dds1.octave as f32);
-            let inc2 = match p.dds2.octave {
-                Some(o) => exp2(octave + o as f32 + ctl(Ctl::Tune) / 12.0),
-                None => hz_to_inc * lfo_range_hz(ctl(Ctl::Tune)),
-            };
 
-            let detune = ctl(Ctl::Detune);
-            let depth = detune * detune * DETUNE_RANGE * super_depth * mirror;
+            let env1 = self.env1.tick() * polarity;
+            let env2 = self.env2.tick();
+            let gate = self.gate_env.tick();
+            let lfo2 = self.lfo2.tick(p.lfo2.hz, p.lfo2.delay, seconds);
+            let touch = ctl(Ctl::Touch).max(e.pressure);
+            let wheel = ctl(Ctl::Wheel);
+            let lfo2_depth = match p.lfo2.trigger {
+                Lfo2Trigger::Wheel => wheel,
+                Lfo2Trigger::WheelTouch => wheel.max(touch),
+                Lfo2Trigger::On => 1.0,
+            };
+            let vibrato = lfo2 * lfo2_depth;
+
+            // Modulation matrix. LFO 1 and DDS 2 also feed pitch, cutoff and level inside the
+            // oversampled loop below, so those three are left out of this sum for them.
+            let mut m = [0.0f32; DESTS];
+            let values: [f32; SOURCES] = [
+                env1,
+                env2,
+                self.lfo1_out,
+                lfo2,
+                self.dds2_out,
+                self.velocity,
+                (note - 60.0) / 60.0,
+                touch,
+                wheel,
+                e.slide,
+            ];
+            for s in 0..SOURCES {
+                if live[s] {
+                    for d in 0..DESTS {
+                        m[d] += values[s] * gains[s][d];
+                    }
+                }
+            }
+            for d in [Dest::Pitch1, Dest::Pitch2, Dest::Cutoff, Dest::Level] {
+                let d = d as usize;
+                m[d] -= self.lfo1_out * lfo1_row[d] + self.dds2_out * dds2_row[d];
+            }
+            let m = |d: Dest| m[d as usize];
+
+            // Pitch, in octaves relative to one cycle per oversampled sample.
+            let octave = (note - 69.0) / 12.0 + base_octave;
+            let env_pitch = env1 * ctl(Ctl::Env1Pitch);
+            let vib_pitch = vibrato * ctl(Ctl::Lfo2Pitch);
+            let bend = (ctl(Ctl::Bend) + e.tuning) / 12.0;
+            let octave1 = octave
+                + p.dds1.octave as f32
+                + mod1 * env_pitch
+                + vib1 * vib_pitch
+                + bend1 * bend
+                + m(Dest::Pitch1);
+            let shift2 = mod2 * env_pitch + vib2 * vib_pitch + bend2 * bend + m(Dest::Pitch2);
+            let octave2 = shift2
+                + match p.dds2.octave {
+                    Some(o) => octave + o as f32 + ctl(Ctl::Tune) / 12.0,
+                    None => lfo_octave(ctl(Ctl::Tune)) + hz_to_inc.log2(),
+                };
+            let lfo_pitch = ctl(Ctl::Lfo1Pitch);
+            let lfo_to1 = mod1 * lfo_pitch + lfo1_row[Dest::Pitch1 as usize];
+            let lfo_to2 = mod2 * lfo_pitch + lfo1_row[Dest::Pitch2 as usize];
+            let dds2_to1 = dds2_row[Dest::Pitch1 as usize];
+            let dds2_to2 = dds2_row[Dest::Pitch2 as usize];
+
+            // Super Wave spread.
             let mut ratios = [1.0f32; LANES];
-            for i in 0..LANES {
-                ratios[i] = 1.0 + SUPER_SPREAD[i] * depth;
+            if stacked {
+                let moving = spread_lfo * self.lfo1_out + spread_env * env1;
+                let detune = (ctl(Ctl::Detune) + ctl(Ctl::SuperMod) * moving + m(Dest::Detune))
+                    .clamp(0.0, 1.5);
+                let depth = detune * detune * DETUNE_RANGE * super_depth * mirror;
+                for i in 0..LANES {
+                    ratios[i] = 1.0 + SUPER_SPREAD[i] * depth;
+                }
             }
 
-            let mix = ctl(Ctl::Mix);
+            // Mixer.
+            let mix = (ctl(Ctl::Mix) + m(Dest::Mix)).clamp(0.0, 1.0);
             let (gain1, gain2) = if crossfade {
                 let split = 24.0 + 84.0 * mix;
                 let t = ((note - split) / 24.0 + 0.5).clamp(0.0, 1.0);
@@ -286,61 +526,178 @@ impl Voice {
             } else {
                 ((2.0 - 2.0 * mix).min(1.0), (2.0 * mix).min(1.0))
             };
-            let gain2 = if lfo_range && !sub { 0.0 } else { gain2 };
-
-            let cross = ctl(Ctl::CrossMod);
+            let dds2_gain = if lfo_range && !sub { 0.0 } else { 1.0 };
+            let cross = (ctl(Ctl::CrossMod) + m(Dest::CrossMod)).clamp(0.0, 1.0);
             let cross = cross * cross;
+            let morph = ctl(Ctl::Morph) + m(Dest::Morph);
+            let width = ctl(Ctl::Width) + ctl(Ctl::WidthMod) * spread_env * env1 + m(Dest::Width);
+            let width_lfo = ctl(Ctl::WidthMod) * spread_lfo;
+
+            // Filter.
             let cutoff = ctl(Ctl::Cutoff)
                 + p.vcf.keytrack.value() * (note - 60.0) / 12.0
                 + cutoff_offset
-                + velocity_cutoff;
-            let g = tan((std::f32::consts::PI * hz_to_inc) * exp2(cutoff.min(14.45))).min(max_g);
+                + velocity_cutoff
+                + ctl(Ctl::VcfEnv) * (filter_env1 * env1 + filter_env2 * env2)
+                + ctl(Ctl::Lfo2Vcf) * vibrato
+                + ctl(Ctl::BendVcf)
+                + m(Dest::Cutoff);
+            let lfo_to_cutoff = ctl(Ctl::VcfLfo1) + lfo1_row[Dest::Cutoff as usize];
+            let dds2_to_cutoff = ctl(Ctl::VcfDds2) + dds2_row[Dest::Cutoff as usize];
+            let to_g = std::f32::consts::PI * hz_to_inc;
+            let still = (
+                exp2(octave1.min(-1.0)),
+                exp2(octave2.min(-1.0)),
+                tan(to_g * exp2(cutoff.min(MAX_CUTOFF_OCTAVE))).min(max_g),
+            );
+            let moving = lfo_to1 != 0.0
+                || lfo_to2 != 0.0
+                || dds2_to1 != 0.0
+                || dds2_to2 != 0.0
+                || lfo_to_cutoff != 0.0
+                || dds2_to_cutoff != 0.0;
             let hp_g = match p.vcf.high_pass {
                 HighPass::Off => 0.0,
-                HighPass::Fixed => tan(std::f32::consts::PI * hz_to_inc * exp2(ctl(Ctl::HighPass))),
-                HighPass::Track => g,
+                HighPass::Fixed => tan(to_g * exp2(ctl(Ctl::HighPass))),
+                HighPass::Track => still.2,
             };
-            out.feedback[frame][lane] =
-                filter::feedback((ctl(Ctl::Resonance) + res_offset).clamp(0.0, 1.0));
+            out.feedback[frame][lane] = filter::feedback(
+                (ctl(Ctl::Resonance) + res_offset + m(Dest::Resonance)).clamp(0.0, 1.0),
+            );
 
-            let amp_end = self.env2.tick() * ctl(Ctl::VcaLevel) * loudness * gain;
+            // Amplifier.
+            let level_env = if p.vca.env == VcaEnv::Env2 {
+                env2
+            } else {
+                gate
+            };
+            let pan = (e.pan + m(Dest::Pan)).clamp(-1.0, 1.0);
+            self.pan = pan;
+            // A binaural note leans by turning down the far ear.
+            let lean = if cx.binaural {
+                (1.0 - mirror * pan).min(1.0)
+            } else {
+                1.0
+            };
+            let tremolo2 = 1.0 - ctl(Ctl::Lfo2Vca) * 0.5 * (lfo2_depth - vibrato);
+            let amp_end = level_env
+                * ctl(Ctl::VcaLevel)
+                * loudness
+                * gain
+                * e.gain
+                * lean
+                * tremolo2
+                * (1.0 + m(Dest::Level)).max(0.0);
             let amp_step = (amp_end - self.amp) / os as f32;
-            let morph = ctl(Ctl::Morph);
-            let width = ctl(Ctl::Width);
+            let tremolo = ctl(Ctl::VcaLfo1);
+            let lfo_to_level = lfo1_row[Dest::Level as usize];
+            let dds2_to_level = dds2_row[Dest::Level as usize];
+
+            // LFO 1 speed and stereo offset.
+            let cycles = if tracking {
+                exp2(octave) * track_ratio
+            } else {
+                cx.lfo1_hz * hz_to_inc
+            };
+            let cycles = if rate_modulated {
+                cycles * exp2(m(Dest::Lfo1Rate))
+            } else {
+                cycles
+            };
+            let step = lfo::to_step(cycles);
+            let offset = if cx.binaural && self.side == 1 {
+                (ctl(Ctl::LfoPhase).clamp(0.0, 1.0) as f64 * 4_294_967_296.0) as u64
+            } else {
+                0
+            };
 
             for _ in 0..os {
+                let l = if once {
+                    // The right channel runs the same single cycle, only later.
+                    if self.lfo1 < offset || lfo::finished(self.lfo1, offset) {
+                        0.0
+                    } else {
+                        lfo::lfo1_value(
+                            &p.lfo1,
+                            self.lfo1 - offset,
+                            step,
+                            self.lfo1_seed,
+                            morph,
+                            cx.bank,
+                        )
+                    }
+                } else {
+                    lfo::lfo1_value(
+                        &p.lfo1,
+                        self.lfo1 + offset,
+                        step,
+                        self.lfo1_seed,
+                        morph,
+                        cx.bank,
+                    )
+                };
+                if !(once && lfo::finished(self.lfo1, offset)) {
+                    self.lfo1 = self.lfo1.wrapping_add(step);
+                }
+
+                let (inc1, inc2, g) = if moving {
+                    let d = self.dds2_out;
+                    let [a, b, c, _] = exp2x4([
+                        (octave1 + l * lfo_to1 + d * dds2_to1).min(-1.0),
+                        (octave2 + l * lfo_to2 + d * dds2_to2).min(-1.0),
+                        (cutoff + l * lfo_to_cutoff + d * dds2_to_cutoff).min(MAX_CUTOFF_OCTAVE),
+                        0.0,
+                    ]);
+                    (a, b, tan(to_g * c).min(max_g))
+                } else {
+                    still
+                };
+
                 let restart = std::mem::take(&mut self.restart_dds2).then_some(0.0);
-                let (a, b) = if sync {
+                let width = width + l * width_lfo;
+                let (one, two) = if sync {
                     let one = self.dds1.tick(shape, inc1, &ratios, morph, cx.bank);
-                    let inc = modulate(inc2, one.out, cross, p.cross_mod_linear);
+                    let inc = modulate(inc2, one.out, cross, linear);
                     let two =
                         self.dds2
                             .tick(p.dds2.wave, inc, width, restart.or(one.wrapped), cx.bank);
                     (one.out, two)
                 } else {
                     let two = self.dds2.tick(p.dds2.wave, inc2, width, restart, cx.bank);
-                    let inc = modulate(inc1, two, cross, p.cross_mod_linear);
+                    let inc = modulate(inc1, two, cross, linear);
                     let one = self.dds1.tick(shape, inc, &ratios, morph, cx.bank);
+                    self.dds2_out = two;
                     (one.out, if sub { self.dds1.sub(inc) } else { two })
                 };
+                if sync {
+                    self.dds2_out = two;
+                }
+                self.lfo1_out = l;
 
-                let mut x = a * gain1 + b * gain2;
+                let mut x = (one + l * audio1) * gain1 + (two * dds2_gain + l * audio2) * gain2;
                 if hp_g > 0.0 {
                     x = self.high_pass.tick(x, hp_g);
                 }
                 self.amp += amp_step;
+                let swing = if bipolar { 0.5 + 0.5 * l } else { l };
+                let level = (1.0 + tremolo * (swing - 1.0))
+                    * (1.0 + l * lfo_to_level + self.dds2_out * dds2_to_level).max(0.0);
                 out.input[index][lane] = x;
                 out.coefficient[index][lane] = g;
-                out.gain[index][lane] = self.amp;
+                out.gain[index][lane] = self.amp * level;
                 index += 1;
             }
             self.amp = amp_end;
         }
 
         self.high_pass.settle();
-        if self.env2.is_idle() {
-            self.active = false;
-            self.amp = 0.0;
+        let done = if p.vca.env == VcaEnv::Env2 {
+            self.env2.is_idle()
+        } else {
+            self.gate_env.is_idle()
+        };
+        if done {
+            self.silence();
         }
     }
 }
@@ -357,9 +714,9 @@ fn modulate(inc: f32, source: f32, amount: f32, linear: bool) -> f32 {
     }
 }
 
-/// TUNE position to rate when DDS 2 runs as an LFO: 0.1 Hz to 100 Hz.
+/// TUNE position to log2 of the rate when DDS 2 runs as an LFO: 0.1 Hz to 100 Hz.
 #[inline(always)]
-pub fn lfo_range_hz(tune: f32) -> f32 {
+pub fn lfo_octave(tune: f32) -> f32 {
     let t = (tune + 12.0) / 24.0;
-    0.1 * exp2(lerp(0.0, 9.965_784, t.clamp(0.0, 1.0)))
+    std::f32::consts::LOG2_10 * lerp(-1.0, 2.0, t.clamp(0.0, 1.0))
 }

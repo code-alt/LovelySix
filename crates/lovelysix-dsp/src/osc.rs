@@ -293,6 +293,12 @@ impl Dds2 {
         }
     }
 
+    /// Starts a new cycle from nothing, for a voice that was silent.
+    pub fn reset(&mut self) {
+        self.phase = 0.0;
+        self.edges = EdgeBuffer::default();
+    }
+
     /// Advances one oversampled sample. `sync` restarts the cycle that many samples ago.
     #[inline(always)]
     pub fn tick(

@@ -49,6 +49,11 @@ pub struct Unit {
 }
 
 impl Unit {
+    /// Order in which units were last started; higher is newer.
+    pub fn started(&self) -> u32 {
+        self.started
+    }
+
     const EMPTY: Unit = Unit {
         id: NoteId {
             channel: 0,
@@ -198,6 +203,15 @@ impl Allocator {
         if let Some(i) = self.held().iter().position(|h| h.id.matches(id)) {
             self.held.copy_within(i + 1..self.held_len, i);
             self.held_len -= 1;
+        }
+    }
+
+    /// Follows a slide from one note to another.
+    pub fn rename_held(&mut self, from: &NoteId, to: NoteId) {
+        for h in &mut self.held[..self.held_len] {
+            if h.id.matches(from) {
+                h.id = to;
+            }
         }
     }
 

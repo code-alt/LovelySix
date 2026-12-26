@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use lovelysix_verify::{checks, fixtures};
+use lovelysix_verify::{checks, fixtures, modulation};
 
 const HELP: &str = "\
 lovelysix-verify: measure and render the LovelySix engine without a host
@@ -53,7 +53,7 @@ fn speed() {
 
 fn check() -> ExitCode {
     let mut failed = 0;
-    for (group, run) in checks::PHASE_1 {
+    for (group, run) in checks::PHASE_1.iter().chain(modulation::PHASE_2) {
         println!("{group}");
         for o in run() {
             println!(

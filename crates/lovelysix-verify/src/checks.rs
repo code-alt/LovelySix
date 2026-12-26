@@ -2,9 +2,14 @@
 
 use lovelysix_dsp::filter::{Drive, HighPass};
 use lovelysix_dsp::math::{note_to_hz, Rng};
+use lovelysix_dsp::matrix::{DESTS, SOURCES};
 use lovelysix_dsp::osc::{Dds1Wave, Dds2Wave};
-use lovelysix_dsp::params::{Amount3, Dds2Mode, SuperMode, UnisonShape, VcaEnv, VoiceMode};
-use lovelysix_dsp::{LayerParams, NoteId, Oversampling};
+use lovelysix_dsp::params::{
+    Amount3, ChorusMode, Dds2Mode, Env1Mode, FilterEnv, Lfo1Audio, Lfo1Mode, Lfo1Range, Lfo1Wave,
+    Lfo2Trigger, OscSelect, SpreadSource, SuperMode, UnisonShape, VcaEnv, VoiceMode,
+};
+use lovelysix_dsp::seq::{SeqMode, Step};
+use lovelysix_dsp::{LayerParams, NoteId, Oversampling, SynthLayer, Transport};
 
 use crate::analysis::{alias_db, cents, correlation, db, peak, rms, thd_percent, Spectrum};
 use crate::guard::heap_operations;
@@ -16,7 +21,7 @@ pub struct Outcome {
     pub pass: bool,
 }
 
-fn outcome(name: impl Into<String>, pass: bool, detail: impl Into<String>) -> Outcome {
+pub fn outcome(name: impl Into<String>, pass: bool, detail: impl Into<String>) -> Outcome {
     Outcome {
         name: name.into(),
         detail: detail.into(),
@@ -37,7 +42,7 @@ pub const PHASE_1: &[(&str, Check)] = &[
     ("real-time safety", real_time_safety),
 ];
 
-const BOTH: [Oversampling; 2] = [Oversampling::X4, Oversampling::X8];
+pub const BOTH: [Oversampling; 2] = [Oversampling::X4, Oversampling::X8];
 
 /// Settings picked at random from the whole panel, including combinations nobody would choose.
 pub fn random_patch(rng: &mut Rng) -> LayerParams {
@@ -65,7 +70,7 @@ pub fn random_patch(rng: &mut Rng) -> LayerParams {
         ],
     );
     p.voice.binaural = pick(rng, &[true, false]);
-    p.voice.spread = rng.unipolar();
+    p.lfo1.phase = rng.unipolar();
     p.voice.drift = rng.unipolar();
     p.voice.glide = pick(rng, &[0.0, 0.0, 0.1, 2.0]);
     p.dds1.wave = pick(
@@ -98,8 +103,8 @@ pub fn random_patch(rng: &mut Rng) -> LayerParams {
     p.dds2.tune = 12.0 * rng.bipolar();
     p.dds2.mode = pick(rng, &[Dds2Mode::Norm, Dds2Mode::XFade, Dds2Mode::Sync]);
     p.dds2.width = 0.02 + 0.96 * rng.unipolar();
-    p.cross_mod = pick(rng, &[0.0, 1.0]) * rng.unipolar();
-    p.cross_mod_linear = pick(rng, &[true, false]);
+    p.dds_mod.cross_mod = pick(rng, &[0.0, 1.0]) * rng.unipolar();
+    p.dds_mod.cross_mod_linear = pick(rng, &[true, false]);
     p.mix = rng.unipolar();
     p.vcf.cutoff_hz = 20.0 * 2f32.powf(10.0 * rng.unipolar());
     let anywhere = rng.unipolar();
@@ -115,7 +120,127 @@ pub fn random_patch(rng: &mut Rng) -> LayerParams {
     p.env2.decay = 0.001 + 0.3 * rng.unipolar();
     p.env2.sustain = rng.unipolar();
     p.env2.release = 0.001 + 0.2 * rng.unipolar();
+
+    let half = |rng: &mut Rng| {
+        if rng.unipolar() < 0.5 {
+            0.0
+        } else {
+            rng.unipolar()
+        }
+    };
+    let targets = [OscSelect::Dds1, OscSelect::Both, OscSelect::Dds2];
+    p.dds_mod.env1_pitch = half(rng);
+    p.dds_mod.lfo1_pitch = half(rng);
+    p.dds_mod.pitch_target = pick(rng, &targets);
+    p.dds_mod.super_mod = half(rng);
+    p.dds_mod.width_mod = half(rng);
+    p.dds_mod.spread_source = pick(
+        rng,
+        &[SpreadSource::Lfo1, SpreadSource::Both, SpreadSource::Env1],
+    );
+    p.lfo1.wave = pick(
+        rng,
+        &[
+            Lfo1Wave::Triangle,
+            Lfo1Wave::Sine,
+            Lfo1Wave::Saw,
+            Lfo1Wave::Square,
+            Lfo1Wave::Random,
+            Lfo1Wave::Wave,
+        ],
+    );
+    p.lfo1.range = pick(rng, &[Lfo1Range::Low, Lfo1Range::Wide, Lfo1Range::Track]);
+    p.lfo1.rate = rng.unipolar();
+    p.lfo1.mode = pick(rng, &[Lfo1Mode::Free, Lfo1Mode::Once, Lfo1Mode::Reset]);
+    p.lfo1.audio = pick(rng, &[Lfo1Audio::Off, Lfo1Audio::Dds1, Lfo1Audio::Dds2]);
+    p.lfo2.hz = 0.1 + 20.0 * rng.unipolar();
+    p.lfo2.delay = half(rng);
+    p.lfo2.trigger = pick(
+        rng,
+        &[Lfo2Trigger::Wheel, Lfo2Trigger::WheelTouch, Lfo2Trigger::On],
+    );
+    p.lfo2.pitch = half(rng);
+    p.lfo2.pitch_target = pick(rng, &targets);
+    p.lfo2.vcf = half(rng);
+    p.lfo2.vca = half(rng);
+    p.bend.range = 24.0 * rng.unipolar();
+    p.bend.target = pick(rng, &targets);
+    p.bend.vcf = half(rng);
+    p.vcf.env = half(rng);
+    p.vcf.env_source = pick(rng, &[FilterEnv::Env1, FilterEnv::Both, FilterEnv::Env2]);
+    p.vcf.lfo1 = half(rng);
+    p.vcf.dds2 = half(rng);
+    p.vca.lfo1 = half(rng);
+    p.env1.delay = 0.05 * half(rng);
+    p.env1.attack = 0.001 + 0.05 * rng.unipolar();
+    p.env1.hold = 0.05 * half(rng);
+    p.env1.decay = 0.001 + 0.2 * rng.unipolar();
+    p.env1.sustain = rng.unipolar();
+    p.env1.release = 0.001 + 0.2 * rng.unipolar();
+    p.env1_mode = pick(rng, &[Env1Mode::Normal, Env1Mode::Inverted, Env1Mode::Loop]);
+    p.env1_keytrack = pick(rng, &amounts);
+    for _ in 0..rng.next_u32() % 12 {
+        let (s, d) = (
+            rng.next_u32() as usize % SOURCES,
+            rng.next_u32() as usize % DESTS,
+        );
+        p.matrix.0[s][d] = rng.bipolar();
+    }
+    p.seq.on = pick(rng, &[false, false, true]);
+    p.seq.mode = pick(
+        rng,
+        &[
+            SeqMode::Up,
+            SeqMode::Down,
+            SeqMode::UpDown,
+            SeqMode::Random,
+            SeqMode::Sequence,
+        ],
+    );
+    p.seq.range = 1 + rng.next_u32() % 4;
+    p.seq.hold = pick(rng, &[true, false]);
+    p.seq.tempo = 40.0 + 260.0 * rng.unipolar();
+    p.seq.division = 9 + rng.next_u32() as usize % 9;
+    p.seq.swing = rng.next_u32() % 5;
+    p.seq.gate = rng.unipolar();
+    p.fx.chorus = pick(
+        rng,
+        &[
+            ChorusMode::Off,
+            ChorusMode::One,
+            ChorusMode::Two,
+            ChorusMode::Both,
+        ],
+    );
+    p.fx.delay_time = rng.unipolar();
+    p.fx.delay_feedback = rng.unipolar();
+    p.fx.delay_level = half(rng);
+    p.fx.delay_freeze = rng.unipolar() < 0.15;
+    p.sync = pick(rng, &[true, false]);
+    p.volume = 1.0;
     p
+}
+
+/// Turns every controller at random.
+fn fidget(s: &mut SynthLayer, rng: &mut Rng) {
+    s.pitch_bend(0, rng.bipolar());
+    s.mod_wheel(rng.unipolar());
+    s.channel_pressure(0, rng.unipolar());
+    s.slide(0, rng.unipolar());
+}
+
+fn fill_pattern(s: &SynthLayer, rng: &mut Rng) {
+    s.pattern().set_length(1 + rng.next_u32() as usize % 64);
+    for i in 0..64 {
+        let mut step = Step::note((36 + rng.next_u32() % 48) as u8);
+        step.count = rng.next_u32() as usize % 4;
+        step.notes[1] = 60;
+        step.notes[2] = 67;
+        step.tie = rng.unipolar() < 0.3;
+        step.accent = rng.unipolar() < 0.3;
+        step.rest = rng.unipolar() < 0.2;
+        s.pattern().set_step(i, step);
+    }
 }
 
 fn numeric_health() -> Vec<Outcome> {
@@ -124,6 +249,7 @@ fn numeric_health() -> Vec<Outcome> {
     let (mut bad, mut tiny, mut loudest) = (0usize, 0usize, 0.0f32);
     for i in 0..PATCHES {
         let mut s = layer(&random_patch(&mut rng), BOTH[i % 2]);
+        fill_pattern(&s, &mut rng);
         let mut buf = Stereo::silence(700);
         for step in 0..12 {
             // Change the whole patch under held notes now and then.
@@ -132,7 +258,8 @@ fn numeric_health() -> Vec<Outcome> {
             }
             let id = NoteId::new(0, (12 + rng.next_u32() % 108) as u8);
             s.note_on(id, rng.unipolar());
-            s.process(&mut buf.left, &mut buf.right);
+            fidget(&mut s, &mut rng);
+            s.process(&mut buf.left, &mut buf.right, &Transport::default());
             if step % 3 == 0 {
                 s.note_off(id);
             }
@@ -212,8 +339,8 @@ fn alias_suppression() -> Vec<Outcome> {
     fm.dds1.wave = Dds1Wave::Saw;
     fm.dds2.wave = Dds2Wave::Sine;
     fm.dds2.octave = Some(1);
-    fm.cross_mod = 0.6;
-    fm.cross_mod_linear = true;
+    fm.dds_mod.cross_mod = 0.6;
+    fm.dds_mod.cross_mod_linear = true;
 
     let semis = |s: f64| (f0 * 2f64.powf(s / 12.0)) as f32;
     let naive_sync = alias_db(&naive("sync", f0 as f32, semis(7.31)), RATE, f0);
@@ -349,7 +476,7 @@ fn binaural_image() -> Vec<Outcome> {
     ));
 
     pad.voice.binaural = false;
-    pad.voice.spread = 0.0;
+    pad.lfo1.phase = 0.0;
     let (c, _) = image(&pad, &notes);
     out.push(outcome(
         "binaural off, spread 0 is mono",
@@ -357,7 +484,7 @@ fn binaural_image() -> Vec<Outcome> {
         format!("L/R correlation {c:+.5}"),
     ));
 
-    pad.voice.spread = 1.0;
+    pad.lfo1.phase = 1.0;
     let (c, _) = image(&pad, &[48, 55]);
     out.push(outcome(
         "spread separates mono voices",
@@ -404,7 +531,7 @@ fn clickless_controls() -> Vec<Outcome> {
         {
             edit(&mut q, i % 2 == 0);
             s.set_params(&q);
-            s.process(l, r);
+            s.process(l, r, &Transport::default());
         }
         let spectrum = Spectrum::of(&x.skip(0.2).left, RATE);
         let level = db(spectrum.band(6_000.0, 20_000.0) / spectrum.band(20.0, 6_000.0));
@@ -424,11 +551,15 @@ fn real_time_safety() -> Vec<Outcome> {
     for i in 0..60 {
         let mut s = layer(&random_patch(&mut rng), BOTH[i % 2]);
         let next = random_patch(&mut rng);
+        fill_pattern(&s, &mut rng);
+        s.set_mpe(i % 3 == 0);
         let mut buf = Stereo::silence(512);
         operations += heap_operations(|| {
             for n in 0..14u8 {
                 s.note_on(NoteId::new(0, 40 + 3 * n), 0.8);
-                s.process(&mut buf.left, &mut buf.right);
+                fidget(&mut s, &mut rng);
+                s.pitch_bend(1 + n, 0.3);
+                s.process(&mut buf.left, &mut buf.right, &Transport::default());
                 if n == 7 {
                     s.set_params(&next);
                     s.sustain(true);
@@ -437,7 +568,7 @@ fn real_time_safety() -> Vec<Outcome> {
             }
             s.sustain(false);
             s.all_notes_off();
-            s.process(&mut buf.left, &mut buf.right);
+            s.process(&mut buf.left, &mut buf.right, &Transport::default());
         });
     }
     vec![outcome(
@@ -455,17 +586,22 @@ pub fn speed() -> Vec<(String, f64, f32)> {
             p.dds1.super_mode = SuperMode::Full;
             p.vcf.drive = Drive::Two;
             p.mix = 0.5;
-            p.cross_mod = 0.3;
+            p.dds_mod.cross_mod = 0.3;
+            p.dds_mod.lfo1_pitch = 0.2;
+            p.vcf.lfo1 = 0.3;
+            p.lfo1.rate = 0.5;
+            p.fx.chorus = ChorusMode::Both;
+            p.fx.delay_level = 0.3;
             let mut s = layer(&p, *os);
             for n in 0..6 {
                 s.note_on(NoteId::new(0, 48 + 3 * n), 1.0);
             }
             let mut x = Stereo::silence((RATE * 5.0) as usize);
             let start = std::time::Instant::now();
-            s.process(&mut x.left, &mut x.right);
+            s.process(&mut x.left, &mut x.right, &Transport::default());
             let seconds = start.elapsed().as_secs_f64();
             (
-                format!("{os:?}, 12 voices, Super Wave"),
+                format!("{os:?}, 12 voices, Super Wave, LFO 1 on pitch and cutoff, chorus, delay"),
                 5.0 / seconds,
                 peak(&x.left),
             )

@@ -161,7 +161,7 @@ impl Envelope {
     }
 
     fn segment(&mut self, samples: f32, goal: f32, curve: f32) {
-        let samples = samples.max(1.0);
+        let samples = samples.round().max(1.0);
         let curve = curve.max(1.0e-3);
         self.total = samples;
         self.left = samples;
@@ -228,6 +228,38 @@ impl Envelope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stages_last_exactly_as_long_as_set() {
+        let mut e = Envelope::new(48_000.0);
+        e.configure(EnvSettings {
+            delay: 0.01,
+            attack: 0.1,
+            hold: 0.02,
+            decay: 0.2,
+            sustain: 0.5,
+            release: 0.3,
+            looped: false,
+        });
+        let mut lengths = Vec::new();
+        e.gate_on();
+        for released in [false, true] {
+            if released {
+                e.gate_off();
+            }
+            let (mut stage, mut n) = (e.stage(), 0);
+            while !matches!(e.stage(), Stage::Sustain | Stage::Idle) {
+                e.tick();
+                n += 1;
+                if e.stage() != stage {
+                    lengths.push(n);
+                    (stage, n) = (e.stage(), 0);
+                }
+            }
+        }
+        assert_eq!(lengths, [480, 4_800, 960, 9_600, 14_400]);
+        assert_eq!(e.level(), 0.0);
+    }
 
     #[test]
     fn retrigger_never_jumps() {

@@ -1,4 +1,4 @@
-//! A complete instrument: voices, allocation and output stage.
+//! A complete instrument: note input, sequencer, voices, filter bank and effects.
 //!
 //! All state lives in this struct and nothing is global, so a dual-layer instrument is two of
 //! these side by side.
@@ -7,15 +7,22 @@ use std::sync::Arc;
 
 use crate::alloc::{is_mono, unison_layout, Allocator, NoteId, VOICES};
 use crate::filter::{self, LadderBank, Lanes, LANES};
-use crate::math::{flush, one_pole_coef, tanh};
+use crate::fx::{delay_division, delay_seconds, synced_delay, Chorus, Delay, DelaySettings};
+use crate::lfo::{self, Position};
+use crate::math::{exp2, flush, one_pole_coef, tanh};
+use crate::matrix::Routing;
 use crate::oversample::{Decimator, Oversampling, MAX_FACTOR};
-use crate::params::{Ctl, Frame, LayerParams, Smoother, VoiceMode, CTL_COUNT};
-use crate::voice::{Context, LaneBlock, Voice};
+use crate::params::{Ctl, Frame, LayerParams, Lfo1Range, Smoother, VoiceMode, CTL_COUNT};
+use crate::seq::{division_at, Pattern, SeqArp, SeqEvent, Transport, DIVISIONS, SEQ_CHANNEL};
+use crate::voice::{Context, Expression, LaneBlock, Start, Voice};
 use crate::wavetable::WaveBank;
 use crate::BLOCK;
 
 /// Headroom for six stacked notes per channel.
 const VOICE_GAIN: f32 = 0.25;
+/// Per-note bend range of MPE controllers, in semitones.
+const MPE_BEND_RANGE: f32 = 48.0;
+const MIDI_CHANNELS: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct DcBlock {
@@ -30,22 +37,69 @@ impl DcBlock {
     }
 }
 
+/// A per-note controller change from the host.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NoteControl {
+    /// Semitones.
+    Tuning(f32),
+    /// `0..=1`.
+    Pressure(f32),
+    /// `0..=1`, 0.5 at rest.
+    Slide(f32),
+    /// Linear gain.
+    Gain(f32),
+    /// `-1..=1`.
+    Pan(f32),
+}
+
+/// What the panel lights should show.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Lights {
+    pub lfo1: f32,
+    pub env1: f32,
+    /// One bit per sounding voice.
+    pub voices: u16,
+    /// Highest output level since the last reading.
+    pub peak: [f32; 2],
+}
+
 pub struct SynthLayer {
     rate: f32,
     oversampling: Oversampling,
     params: LayerParams,
     smoother: Smoother,
     frames: [Frame; BLOCK],
+    routing: Routing,
     bank: Arc<WaveBank>,
     voices: [Voice; VOICES],
     alloc: Allocator,
+    expression: [Expression; VOICES],
+    started: u32,
+
+    mpe: bool,
+    channels: [Expression; MIDI_CHANNELS],
+    bend: f32,
+    wheel: f32,
+    touch: f32,
     pedal: bool,
-    bus: Box<[[f32; BLOCK * MAX_FACTOR]; 2]>,
+
+    seq: SeqArp,
+    pattern: Arc<Pattern>,
+    lfo1: Position,
+    lfo2: f32,
+    tempo: f64,
+
     ladders: [LadderBank; VOICES / LANES],
     lanes: Box<LaneBlock>,
+    /// Where each voice's output sat at the end of the last block; `None` while it is idle.
+    pan: [Option<f32>; VOICES],
+    bus: Box<[[f32; BLOCK * MAX_FACTOR]; 2]>,
     decimators: [Decimator; 2],
     dc: [DcBlock; 2],
     dc_coef: f32,
+    chorus: Chorus,
+    delay: Delay,
+    peak: [f32; 2],
 }
 
 impl SynthLayer {
@@ -58,22 +112,49 @@ impl SynthLayer {
             oversampling: Oversampling::X4,
             smoother: Smoother::new(rate),
             frames: [[0.0; CTL_COUNT]; BLOCK],
+            routing: Routing::default(),
             bank: WaveBank::shared(),
             voices: std::array::from_fn(|i| Voice::new(i, seed, rate)),
             alloc: Allocator::new(params.voice.binaural),
+            expression: [Expression::default(); VOICES],
+            started: 0,
+            mpe: false,
+            channels: [Expression::default(); MIDI_CHANNELS],
+            bend: 0.0,
+            wheel: 0.0,
+            touch: 0.0,
             pedal: false,
-            bus: Box::new([[0.0; BLOCK * MAX_FACTOR]; 2]),
+            seq: SeqArp::new(seed),
+            pattern: Arc::new(Pattern::default()),
+            lfo1: 0,
+            lfo2: 0.0,
+            tempo: 120.0,
             ladders: [LadderBank::default(); VOICES / LANES],
             lanes: Box::new(LaneBlock::new()),
+            pan: [None; VOICES],
+            bus: Box::new([[0.0; BLOCK * MAX_FACTOR]; 2]),
             decimators: [Decimator::new(), Decimator::new()],
             dc: [DcBlock::default(); 2],
             dc_coef: one_pole_coef(1.0 / (std::f32::consts::TAU * 5.0), rate),
+            chorus: Chorus::new(rate),
+            delay: Delay::new(rate),
+            peak: [0.0; 2],
             params,
         }
     }
 
     pub fn params(&self) -> &LayerParams {
         &self.params
+    }
+
+    /// The step pattern, shared with whoever edits it.
+    pub fn pattern(&self) -> &Arc<Pattern> {
+        &self.pattern
+    }
+
+    /// Uses a pattern owned elsewhere. Drops the old one, so call this while setting up.
+    pub fn set_pattern(&mut self, pattern: Arc<Pattern>) {
+        self.pattern = pattern;
     }
 
     pub fn set_params(&mut self, params: &LayerParams) {
@@ -83,13 +164,16 @@ impl SynthLayer {
         self.smoother.aim(params);
         if mode_changed {
             // The voices are about to be dealt out differently, so start clean.
-            self.silence();
+            self.silence_voices();
         }
+        self.seq.configure(&params.seq, &self.pattern);
     }
 
     /// Skips parameter smoothing, for offline renders that should start on their settings.
     pub fn snap_params(&mut self) {
+        self.aim_performance();
         self.smoother.snap();
+        self.routing.follow(&self.params.matrix, 1.0);
     }
 
     pub fn set_oversampling(&mut self, oversampling: Oversampling) {
@@ -101,13 +185,28 @@ impl SynthLayer {
         }
     }
 
-    /// Stops every voice immediately.
+    /// Returns to silence: voices, sequencer, controllers and effect tails.
     pub fn silence(&mut self) {
+        self.silence_voices();
+        self.seq.reset(&self.pattern);
+        self.channels = [Expression::default(); MIDI_CHANNELS];
+        self.bend = 0.0;
+        self.touch = 0.0;
+        self.chorus.clear();
+        self.delay.clear();
+        for d in &mut self.decimators {
+            d.reset();
+        }
+        self.dc = Default::default();
+    }
+
+    fn silence_voices(&mut self) {
         for v in &mut self.voices {
             v.silence();
         }
         self.ladders = Default::default();
         self.alloc.reset(self.params.voice.binaural);
+        self.expression = [Expression::default(); VOICES];
         self.pedal = false;
     }
 
@@ -115,8 +214,59 @@ impl SynthLayer {
         self.voices.iter().filter(|v| v.is_active()).count()
     }
 
+    /// Reads the panel lights and restarts the peak hold.
+    pub fn lights(&mut self) -> Lights {
+        let mut voices = 0;
+        let mut newest: Option<usize> = None;
+        for (i, v) in self.voices.iter().enumerate() {
+            if v.is_active() {
+                voices |= 1 << i;
+                let age = |v: usize| self.alloc.unit(self.alloc.unit_of(v)).started();
+                if newest.is_none_or(|n| age(i) > age(n)) {
+                    newest = Some(i);
+                }
+            }
+        }
+        let (lfo1, env1) = match newest {
+            Some(i) => self.voices[i].lights(),
+            None => {
+                let p = &self.params.lfo1;
+                (lfo::lfo1_value(p, self.lfo1, 1, 0, 0.0, &self.bank), 0.0)
+            }
+        };
+        Lights {
+            lfo1,
+            env1,
+            voices,
+            peak: std::mem::take(&mut self.peak),
+        }
+    }
+
+    // ---- Notes ---------------------------------------------------------------------------------
+
+    /// A key press. Goes to the sequencer or arpeggiator when one is on.
     pub fn note_on(&mut self, id: NoteId, velocity: f32) {
         let velocity = velocity.clamp(0.0, 1.0);
+        if self.pattern.is_recording() {
+            self.seq.record_on(id.note);
+        } else if self.seq.is_on() {
+            self.seq.key_on(id.note, velocity);
+            return;
+        }
+        self.play(id, velocity);
+    }
+
+    pub fn note_off(&mut self, id: NoteId) {
+        if self.pattern.is_recording() {
+            self.seq.record_off(&self.pattern);
+        } else {
+            self.seq.abandon_recording();
+        }
+        self.seq.key_off(id.note, &self.pattern);
+        self.stop(id);
+    }
+
+    fn play(&mut self, id: NoteId, velocity: f32) {
         let mode = self.params.voice.mode;
         if is_mono(mode) {
             let overlapping = !self.alloc.held().is_empty();
@@ -137,12 +287,10 @@ impl SynthLayer {
             }
         }
         let unit = self.alloc.pick(id);
-        for v in self.alloc.voices_of(unit) {
-            self.voices[v].start(id.note as f32, velocity, 0.0, 1.0, &self.params);
-        }
+        self.start_unit(unit, id, velocity, 0.0, 1.0);
     }
 
-    pub fn note_off(&mut self, id: NoteId) {
+    fn stop(&mut self, id: NoteId) {
         if is_mono(self.params.voice.mode) {
             let was_top = self.alloc.held().last().is_some_and(|h| h.id.matches(&id));
             self.alloc.remove_held(&id);
@@ -164,6 +312,31 @@ impl SynthLayer {
         }
     }
 
+    fn start_unit(&mut self, unit: usize, id: NoteId, velocity: f32, offset: f32, gain: f32) {
+        let expression = if self.mpe && (1..MIDI_CHANNELS).contains(&(id.channel as usize)) {
+            self.channels[id.channel as usize]
+        } else {
+            // Slide is a plain controller here, so new notes pick up where it stands.
+            Expression {
+                slide: self.channels[0].slide,
+                ..Expression::default()
+            }
+        };
+        self.expression[unit] = expression;
+        self.started = self.started.wrapping_add(1);
+        let start = Start {
+            note: id.note as f32,
+            velocity,
+            offset,
+            gain,
+            expression,
+            seed: self.started,
+        };
+        for v in self.alloc.voices_of(unit) {
+            self.voices[v].start(&start, self.lfo1, self.lfo2, &self.params);
+        }
+    }
+
     /// Sustain pedal.
     pub fn sustain(&mut self, down: bool) {
         self.pedal = down;
@@ -182,16 +355,30 @@ impl SynthLayer {
     /// Lets every note ring out, as if all keys and pedals were released.
     pub fn all_notes_off(&mut self) {
         self.pedal = false;
+        self.seq.reset(&self.pattern);
         self.alloc.clear_held();
         self.release_all_units();
     }
 
+    /// Cuts one note off almost immediately.
+    pub fn choke(&mut self, id: NoteId) {
+        self.alloc.remove_held(&id);
+        for u in 0..self.alloc.unit_count() {
+            let unit = self.alloc.unit(u);
+            if unit.sounding && unit.id.matches(&id) {
+                self.alloc.unit_mut(u).gate = false;
+                self.alloc.unit_mut(u).pedal = false;
+                for v in self.alloc.voices_of(u) {
+                    self.voices[v].choke();
+                }
+            }
+        }
+    }
+
     fn release_unit(&mut self, unit: usize) {
         self.alloc.unit_mut(unit).gate = false;
-        if self.pedal {
-            self.alloc.unit_mut(unit).pedal = true;
-        } else {
-            self.alloc.unit_mut(unit).pedal = false;
+        self.alloc.unit_mut(unit).pedal = self.pedal;
+        if !self.pedal {
             for v in self.alloc.voices_of(unit) {
                 self.voices[v].release();
             }
@@ -200,7 +387,7 @@ impl SynthLayer {
 
     fn release_all_units(&mut self) {
         for u in 0..self.alloc.unit_count() {
-            if self.alloc.unit(u).gate || self.alloc.unit(u).pedal {
+            if self.alloc.unit(u).gate || (self.alloc.unit(u).pedal && !self.pedal) {
                 self.release_unit(u);
             }
         }
@@ -224,24 +411,183 @@ impl SynthLayer {
             let offset = intervals[u] + 0.07 * place;
             let playing = self.alloc.unit(u).sounding && self.alloc.unit(u).gate;
             self.alloc.claim(u, id);
-            for v in self.alloc.voices_of(u) {
-                if restart || !playing {
-                    self.voices[v].start(id.note as f32, velocity, offset, gain, &self.params);
-                } else {
+            if restart || !playing {
+                self.start_unit(u, id, velocity, offset, gain);
+            } else {
+                for v in self.alloc.voices_of(u) {
                     self.voices[v].retune(id.note as f32, &self.params);
                 }
             }
         }
     }
 
+    fn apply(&mut self, event: SeqEvent) {
+        let id = |note| NoteId::new(SEQ_CHANNEL, note);
+        match event {
+            SeqEvent::On { note, velocity } => self.play(id(note), velocity),
+            SeqEvent::Off { note } => self.stop(id(note)),
+            SeqEvent::Slide { from, to } => {
+                for u in 0..self.alloc.unit_count() {
+                    if self.alloc.unit(u).gate && self.alloc.unit(u).id.matches(&id(from)) {
+                        self.alloc.unit_mut(u).id = id(to);
+                        for v in self.alloc.voices_of(u) {
+                            self.voices[v].retune(to as f32, &self.params);
+                        }
+                    }
+                }
+                self.alloc.rename_held(&id(from), id(to));
+            }
+        }
+    }
+
+    // ---- Controllers ---------------------------------------------------------------------------
+
+    /// In MPE mode, channels 2 to 16 carry one note each and their bend, pressure and slide only
+    /// affect that note. Channel 1 stays global.
+    pub fn set_mpe(&mut self, on: bool) {
+        if on != self.mpe {
+            self.mpe = on;
+            self.channels = [Expression::default(); MIDI_CHANNELS];
+            self.bend = 0.0;
+            self.touch = 0.0;
+        }
+    }
+
+    /// Pitch wheel, `-1..=1`.
+    pub fn pitch_bend(&mut self, channel: u8, value: f32) {
+        if self.mpe && channel > 0 {
+            self.member(channel, |e| e.tuning = value * MPE_BEND_RANGE);
+        } else {
+            self.bend = value.clamp(-1.0, 1.0);
+        }
+    }
+
+    /// Channel aftertouch, `0..=1`.
+    pub fn channel_pressure(&mut self, channel: u8, value: f32) {
+        if self.mpe && channel > 0 {
+            self.member(channel, |e| e.pressure = value);
+        } else {
+            self.touch = value.clamp(0.0, 1.0);
+        }
+    }
+
+    /// CC 74, `0..=1`.
+    pub fn slide(&mut self, channel: u8, value: f32) {
+        if self.mpe && channel > 0 {
+            self.member(channel, |e| e.slide = value * 2.0 - 1.0);
+        } else {
+            for c in &mut self.channels {
+                c.slide = value * 2.0 - 1.0;
+            }
+            for u in 0..self.alloc.unit_count() {
+                self.expression[u].slide = value * 2.0 - 1.0;
+                self.push_expression(u);
+            }
+        }
+    }
+
+    /// Modulation wheel, `0..=1`.
+    pub fn mod_wheel(&mut self, value: f32) {
+        self.wheel = value.clamp(0.0, 1.0);
+    }
+
+    /// Expression addressed to one note, from the host's own note-expression events.
+    pub fn note_control(&mut self, id: NoteId, control: NoteControl) {
+        for u in 0..self.alloc.unit_count() {
+            let unit = self.alloc.unit(u);
+            if unit.sounding && unit.id.matches(&id) {
+                let e = &mut self.expression[u];
+                match control {
+                    NoteControl::Tuning(x) => e.tuning = x.clamp(-120.0, 120.0),
+                    NoteControl::Pressure(x) => e.pressure = x.clamp(0.0, 1.0),
+                    NoteControl::Slide(x) => e.slide = (x * 2.0 - 1.0).clamp(-1.0, 1.0),
+                    NoteControl::Gain(x) => e.gain = x.clamp(0.0, 4.0),
+                    NoteControl::Pan(x) => e.pan = x.clamp(-1.0, 1.0),
+                }
+                self.push_expression(u);
+            }
+        }
+    }
+
+    fn member(&mut self, channel: u8, edit: impl Fn(&mut Expression)) {
+        let Some(state) = self.channels.get_mut(channel as usize) else {
+            return;
+        };
+        edit(state);
+        for u in 0..self.alloc.unit_count() {
+            let unit = self.alloc.unit(u);
+            // A note already released keeps the pitch it had.
+            if unit.gate && unit.id.channel == channel {
+                edit(&mut self.expression[u]);
+                self.push_expression(u);
+            }
+        }
+    }
+
+    fn push_expression(&mut self, unit: usize) {
+        for v in self.alloc.voices_of(unit) {
+            self.voices[v].express(self.expression[unit]);
+        }
+    }
+
+    fn aim_performance(&mut self) {
+        let b = &self.params.bend;
+        self.smoother.set(Ctl::Wheel, self.wheel);
+        self.smoother.set(Ctl::Touch, self.touch);
+        self.smoother.set(Ctl::Bend, self.bend * b.range);
+        self.smoother
+            .set(Ctl::BendVcf, self.bend * 4.0 * b.vcf * b.vcf);
+    }
+
+    // ---- Audio ---------------------------------------------------------------------------------
+
     /// Fills both channels. Never allocates, locks or blocks.
-    pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+    ///
+    /// `transport` describes the host at the first sample; use the default when there is none.
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], transport: &Transport) {
         let total = left.len().min(right.len());
+        self.tempo = self.seq.sync(transport, self.rate);
+        self.aim_performance();
+        self.lock_lfo1(transport);
+
         let mut start = 0;
         while start < total {
-            let n = (total - start).min(BLOCK);
+            let mut n = (total - start).min(BLOCK);
+            if self.seq.is_running() {
+                let pattern = self.pattern.clone();
+                for e in self.seq.fire(&pattern).iter() {
+                    self.apply(e);
+                }
+                n = n.min(self.seq.until_next());
+            }
             self.render_block(&mut left[start..start + n], &mut right[start..start + n]);
+            self.seq.advance(n);
             start += n;
+        }
+        for (peak, out) in self.peak.iter_mut().zip([left, right]) {
+            *peak = out.iter().fold(*peak, |m, x| m.max(x.abs()));
+        }
+    }
+
+    fn lfo1_beats(&self) -> f64 {
+        DIVISIONS[division_at(self.params.lfo1.rate)].1
+    }
+
+    fn lfo1_hz(&self) -> f32 {
+        if self.params.sync {
+            (self.tempo / 60.0 / self.lfo1_beats()) as f32
+        } else {
+            lfo::lfo1_hz(self.params.lfo1.range, self.params.lfo1.rate)
+        }
+    }
+
+    /// With SYNC on and the host running, LFO 1 follows the song position itself, so it lands in
+    /// the same place on every pass.
+    fn lock_lfo1(&mut self, transport: &Transport) {
+        if self.params.sync && self.params.seq.external && transport.playing {
+            if let Some(beats) = transport.beats {
+                self.lfo1 = (beats.max(0.0) / self.lfo1_beats() * 4_294_967_296.0) as u64;
+            }
         }
     }
 
@@ -250,45 +596,65 @@ impl SynthLayer {
         let factor = self.oversampling.factor();
         let len = n * factor;
         self.smoother.run(&mut self.frames[..n]);
+        self.routing.follow(
+            &self.params.matrix,
+            1.0 - exp2(-(n as f32) / (0.004 * self.rate)),
+        );
         for channel in self.bus.iter_mut() {
             channel[..len].fill(0.0);
         }
 
+        let binaural = self.alloc.is_binaural();
+        let lfo1_hz = self.lfo1_hz();
         let cx = Context {
             params: &self.params,
             frames: &self.frames[..n],
+            routing: &self.routing,
             bank: &self.bank,
             rate: self.rate,
             oversampling: factor,
+            binaural,
+            lfo1_hz,
+            lfo1_position: self.lfo1,
+            lfo2_phase: self.lfo2,
         };
-        let binaural = self.alloc.is_binaural();
-        let spread = self.frames[n - 1][Ctl::Spread as usize].clamp(0.0, 1.0);
+        // With binaural off, the LR PHASE fader spreads the voices instead.
+        let spread = self.frames[n - 1][Ctl::LfoPhase as usize].clamp(0.0, 1.0);
         let drive = self.params.vcf.drive;
         let compensation = filter::compensation(drive);
         for (group, ladder) in self.ladders.iter_mut().enumerate() {
             let voices = &mut self.voices[group * LANES..(group + 1) * LANES];
             if !voices.iter().any(Voice::is_active) {
+                self.pan[group * LANES..(group + 1) * LANES].fill(None);
                 continue;
             }
             let lanes = &mut *self.lanes;
-            let mut pan: [Lanes; 2] = [[0.0; LANES]; 2];
+            // Channel gains at the start of the block and their change per sample.
+            let mut gain: [Lanes; 2] = [[0.0; LANES]; 2];
+            let mut slope: [Lanes; 2] = [[0.0; LANES]; 2];
             for (lane, voice) in voices.iter_mut().enumerate() {
-                let lean = match (binaural, lane % 2) {
-                    (true, 0) => -1.0,
-                    (true, _) => 1.0,
-                    // Alternate voices lean left and right as SPREAD comes up.
-                    (false, 0) => -spread,
-                    (false, _) => spread,
-                };
-                pan[0][lane] = (1.0f32 - lean).min(1.0);
-                pan[1][lane] = (1.0f32 + lean).min(1.0);
-                if voice.is_active() {
-                    voice.render(&cx, lane, lanes);
-                    if !voice.is_active() {
-                        ladder.clear(lane);
-                    }
-                } else {
+                if !voice.is_active() {
                     lanes.idle(lane);
+                    self.pan[group * LANES + lane] = None;
+                    continue;
+                }
+                voice.render(&cx, lane, lanes);
+                if !voice.is_active() {
+                    ladder.clear(lane);
+                }
+                let side = if lane % 2 == 0 { -1.0 } else { 1.0 };
+                let goal = if binaural {
+                    side
+                } else {
+                    (side * spread + voice.pan()).clamp(-1.0, 1.0)
+                };
+                let last = &mut self.pan[group * LANES + lane];
+                let ends =
+                    [last.unwrap_or(goal), goal].map(|p| [(1.0 - p).min(1.0), (1.0 + p).min(1.0)]);
+                *last = Some(goal);
+                for c in 0..2 {
+                    gain[c][lane] = ends[0][c];
+                    slope[c][lane] = (ends[1][c] - ends[0][c]) / len as f32;
                 }
             }
 
@@ -300,34 +666,62 @@ impl SynthLayer {
                     x[lane] = filter::overdrive(x[lane], drive);
                 }
                 let x = ladder.tick(&x, &lanes.coefficient[i], k, compensation);
-                // The amplifier runs out of headroom gently.
-                let mut y = [0.0; LANES];
+                let mut y: [Lanes; 2] = [[0.0; LANES]; 2];
                 for lane in 0..LANES {
-                    y[lane] = tanh(x[lane] * lanes.gain[i][lane] * 0.5) * 2.0;
+                    // The amplifier runs out of headroom gently.
+                    let v = tanh(x[lane] * lanes.gain[i][lane] * 0.5) * 2.0;
+                    y[0][lane] = v * gain[0][lane];
+                    y[1][lane] = v * gain[1][lane];
+                    gain[0][lane] += slope[0][lane];
+                    gain[1][lane] += slope[1][lane];
                 }
-                let sum = |p: &Lanes| y[0] * p[0] + y[1] * p[1] + y[2] * p[2] + y[3] * p[3];
-                bus_left[i] += sum(&pan[0]);
-                bus_right[i] += sum(&pan[1]);
+                bus_left[i] += y[0][0] + y[0][1] + y[0][2] + y[0][3];
+                bus_right[i] += y[1][0] + y[1][1] + y[1][2] + y[1][3];
             }
             ladder.settle();
         }
         for u in 0..self.alloc.unit_count() {
-            if self.alloc.unit(u).sounding {
-                let alive = self.alloc.voices_of(u).any(|v| self.voices[v].is_active());
-                if !alive {
-                    self.alloc.unit_mut(u).sounding = false;
-                }
+            if self.alloc.unit(u).sounding
+                && !self.alloc.voices_of(u).any(|v| self.voices[v].is_active())
+            {
+                self.alloc.unit_mut(u).sounding = false;
             }
         }
 
-        for (c, out) in [left, right].into_iter().enumerate() {
+        for (c, out) in [&mut *left, &mut *right].into_iter().enumerate() {
             self.decimators[c].process(&mut self.bus[c][..], n, self.oversampling);
             for i in 0..n {
-                let x = self.dc[c].tick(self.bus[c][i], self.dc_coef);
-                out[i] = flush(x * VOICE_GAIN * self.frames[i][Ctl::Volume as usize]);
+                out[i] = self.dc[c].tick(self.bus[c][i], self.dc_coef) * VOICE_GAIN;
             }
             self.dc[c].low = flush(self.dc[c].low);
         }
+
+        let fx = &self.params.fx;
+        self.chorus.process(left, right, fx.chorus);
+        let seconds = if self.params.sync {
+            synced_delay(DIVISIONS[delay_division(fx.delay_time)].1, self.tempo)
+        } else {
+            delay_seconds(fx.delay_time)
+        };
+        let settings = DelaySettings {
+            seconds,
+            feedback: fx.delay_feedback,
+            level: fx.delay_level,
+            freeze: fx.delay_freeze,
+        };
+        self.delay.process(left, right, &settings);
+        for i in 0..n {
+            let volume = self.frames[i][Ctl::Volume as usize];
+            left[i] = flush(left[i] * volume);
+            right[i] = flush(right[i] * volume);
+        }
+
+        // Free-running modulators.
+        if self.params.lfo1.range != Lfo1Range::Track {
+            let step = lfo::to_step(lfo1_hz / (self.rate * factor as f32));
+            self.lfo1 = self.lfo1.wrapping_add(step * len as u64);
+        }
+        self.lfo2 = (self.lfo2 + self.params.lfo2.hz * n as f32 / self.rate).fract();
     }
 }
 
@@ -335,44 +729,49 @@ impl SynthLayer {
 mod tests {
     use super::*;
 
+    fn run(s: &mut SynthLayer, samples: usize) -> (Vec<f32>, Vec<f32>) {
+        let (mut l, mut r) = (vec![0.0; samples], vec![0.0; samples]);
+        s.process(&mut l, &mut r, &Transport::default());
+        (l, r)
+    }
+
     #[test]
     fn layers_are_independent() {
         let mut a = SynthLayer::new(48_000.0, 1);
         let mut b = SynthLayer::new(48_000.0, 2);
         a.note_on(NoteId::new(0, 60), 1.0);
-        let (mut l, mut r) = (vec![0.0; 4800], vec![0.0; 4800]);
-        b.process(&mut l, &mut r);
-        assert!(l.iter().all(|x| *x == 0.0), "layer B heard layer A's note");
-        a.process(&mut l, &mut r);
-        assert!(l.iter().any(|x| x.abs() > 0.01));
+        assert!(
+            run(&mut b, 4_800).0.iter().all(|x| *x == 0.0),
+            "layer B heard layer A's note"
+        );
+        assert!(run(&mut a, 4_800).0.iter().any(|x| x.abs() > 0.01));
     }
 
     #[test]
     fn pedal_holds_notes() {
         let mut s = SynthLayer::new(48_000.0, 1);
         let id = NoteId::new(0, 60);
-        let (mut l, mut r) = (vec![0.0; 24_000], vec![0.0; 24_000]);
         s.sustain(true);
         s.note_on(id, 1.0);
         s.note_off(id);
-        s.process(&mut l, &mut r);
+        run(&mut s, 24_000);
         assert_eq!(s.active_voices(), 2);
         s.sustain(false);
-        s.process(&mut l, &mut r);
+        run(&mut s, 24_000);
         assert_eq!(s.active_voices(), 0);
     }
 
     #[test]
     fn polyphony_matches_the_mode() {
         let mut p = LayerParams::default();
-        for (binaural, voices) in [(true, 12), (false, 12)] {
+        for binaural in [true, false] {
             p.voice.binaural = binaural;
             let mut s = SynthLayer::new(48_000.0, 1);
             s.set_params(&p);
             for n in 0..20 {
                 s.note_on(NoteId::new(0, 40 + n), 1.0);
             }
-            assert_eq!(s.active_voices(), voices);
+            assert_eq!(s.active_voices(), 12);
             assert_eq!(s.alloc.unit_count(), if binaural { 6 } else { 12 });
         }
     }
@@ -390,5 +789,49 @@ mod tests {
         assert!(s.alloc.unit(0).gate);
         s.note_off(NoteId::new(0, 60));
         assert!(!s.alloc.unit(0).gate);
+    }
+
+    #[test]
+    fn first_note_keeps_its_ears_apart() {
+        // A first note must start like any later one. The oscillator restart itself differs for a
+        // couple of samples, depending on where the previous cycle was cut.
+        let mut p = LayerParams::default();
+        p.voice.mode = VoiceMode::Solo;
+        p.voice.drift = 0.0;
+        p.dds1.super_mode = crate::params::SuperMode::Half;
+        let mut s = SynthLayer::new(48_000.0, 1);
+        s.set_params(&p);
+        s.snap_params();
+        let mut starts = Vec::new();
+        for _ in 0..2 {
+            s.note_on(NoteId::new(0, 60), 1.0);
+            starts.push(run(&mut s, 128).0);
+            s.note_off(NoteId::new(0, 60));
+            run(&mut s, 48_000);
+        }
+        for (a, b) in starts[0].iter().zip(&starts[1]).skip(36) {
+            assert!((a - b).abs() < 1.0e-3, "{a} then {b}");
+        }
+    }
+
+    #[test]
+    fn mpe_keeps_notes_separate() {
+        let mut s = SynthLayer::new(48_000.0, 1);
+        s.set_mpe(true);
+        s.note_on(NoteId::new(1, 60), 1.0);
+        s.note_on(NoteId::new(2, 64), 1.0);
+        s.pitch_bend(2, 0.25);
+        s.channel_pressure(1, 0.7);
+        assert_eq!(
+            (s.expression[0].tuning, s.expression[1].tuning),
+            (0.0, 12.0)
+        );
+        assert_eq!(
+            (s.expression[0].pressure, s.expression[1].pressure),
+            (0.7, 0.0)
+        );
+        assert_eq!(s.bend, 0.0);
+        s.pitch_bend(0, 1.0);
+        assert_eq!(s.bend, 1.0);
     }
 }

@@ -1,6 +1,7 @@
 //! Runs every measurement under `cargo test`.
 
 use lovelysix_verify::checks::{Check, PHASE_1};
+use lovelysix_verify::modulation::PHASE_2;
 
 fn run(group: &[(&str, Check)]) {
     let mut failures = Vec::new();
@@ -18,4 +19,9 @@ fn run(group: &[(&str, Check)]) {
 #[test]
 fn phase_1_core() {
     run(PHASE_1);
+}
+
+#[test]
+fn phase_2_modulation_and_effects() {
+    run(PHASE_2);
 }
