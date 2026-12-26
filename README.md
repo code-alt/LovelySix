@@ -231,6 +231,7 @@ cargo run --release -p lovelysix-verify -- render renders   # WAV files to liste
 cargo run --release -p lovelysix-verify -- speed  # processor load
 cargo test --release -p lovelysix-plugin --test typing -- --ignored   # types into a real window
 cargo test --release -p lovelysix-plugin --test resizing -- --ignored # drags a real window's corner
+cargo test --release -p lovelysix-plugin --test dropping -- --ignored # drops a file on a real window
 ```
 
 `tests/collection.rs` imports a folder of real waveforms and patches, named by `LOVELYSIX_COLLECTION`, and lists
@@ -255,9 +256,9 @@ Run against the release build:
 `process()` does not allocate, lock or wait for files. `check` counts heap operations in the engine, and
 `--features assert-allocs` in a debug build aborts if the audio callback allocates.
 
-Both validators run their whole suites that way without an allocation in `process()`. One case remains
-outside it, in nih-plug: its queue holds 512 events per block (CLAP) or 1024 (VST3) and grows once if a
-single block brings more. Only the fuzz tests get there.
+One case remains outside LovelySix's own code: nih-plug's event queue holds 512 events per block (CLAP) or
+1024 (VST3) and grows if a single block brings more. The stress tests of both validators get there. With
+that queue enlarged, both run their whole suites without a single allocation in `process()`.
 
 ## Licence
 
