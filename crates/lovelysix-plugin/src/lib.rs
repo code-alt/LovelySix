@@ -12,6 +12,7 @@ use lovelysix_dsp::seq::Transport as Clock;
 use lovelysix_dsp::{NoteId, SynthLayer};
 use nih_plug::prelude::*;
 
+pub mod editor;
 pub mod params;
 pub mod preset;
 pub mod sequence;
@@ -220,6 +221,10 @@ impl Plugin for LovelySix {
 
     fn params(&self) -> Arc<dyn Params> {
         self.params.clone()
+    }
+
+    fn editor(&mut self, _executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+        editor::create(self.params.clone(), self.shared.clone())
     }
 
     fn initialize(

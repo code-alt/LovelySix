@@ -235,9 +235,7 @@ mod windows {
         GetSystemMetrics, MessageBoxW, MB_ICONWARNING, MB_OK, SM_CXMAXIMIZED, SM_CYMAXIMIZED,
     };
 
-    /// Size of the panel.
-    const WIDTH: f32 = 1332.0;
-    const HEIGHT: f32 = 800.0;
+    use crate::editor::{HEIGHT, WIDTH};
 
     /// A windowed app has no console of its own. Started from a terminal, use that one.
     pub fn attach_console() {
