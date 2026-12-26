@@ -1,0 +1,37 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Super Lead",
+  "category": "Lead",
+  "author": "LovelySix",
+  "notes": "Seven saws per ear, stacked against an octave below. Slides between overlapping notes.",
+  "params": {
+    "dds1_detune": 0.62,
+    "dds1_super": "FULL",
+    "dds1_wave": "SAW",
+    "dds2_range": "16'",
+    "dds2_wave": "SAW",
+    "delay_feedback": 0.38,
+    "delay_level": 0.24,
+    "delay_time": 0.6,
+    "env1_decay": 0.6,
+    "env1_sustain": 0.4,
+    "env2_attack": 0.004,
+    "env2_release": 0.25,
+    "glide": 0.05,
+    "lfo2_pitch": 0.3,
+    "lfo2_rate": 5.6,
+    "mix": 0.35,
+    "vca_level": 0.9,
+    "vcf_cutoff": 4200,
+    "vcf_drive": "1",
+    "vcf_env": 0.22,
+    "vcf_key": "HALF",
+    "vcf_res": 0.15,
+    "voice_mode": "LEGATO"
+  },
+  "matrix": [
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.25 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 }
+  ]
+}

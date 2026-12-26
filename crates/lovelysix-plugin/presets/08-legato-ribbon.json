@@ -1,0 +1,39 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Legato Ribbon",
+  "category": "Lead",
+  "author": "LovelySix",
+  "notes": "A soft Super Wave lead for long glides. Vibrato on the wheel, brightness on touch.",
+  "params": {
+    "chorus": "I",
+    "dds1_detune": 0.5,
+    "dds1_super": "HALF",
+    "dds1_wave": "SQUARE",
+    "dds2_range": "8'",
+    "dds2_wave": "TRI",
+    "delay_feedback": 0.42,
+    "delay_level": 0.26,
+    "delay_time": 0.65,
+    "env1_attack": 0.12,
+    "env1_decay": 0.8,
+    "env1_sustain": 0.5,
+    "env2_attack": 0.03,
+    "env2_release": 0.35,
+    "glide": 0.16,
+    "lfo2_pitch": 0.32,
+    "lfo2_rate": 5,
+    "lfo2_trigger": "W+TOUCH",
+    "mix": 0.4,
+    "vca_level": 0.85,
+    "vcf_cutoff": 1700,
+    "vcf_env": 0.12,
+    "vcf_key": "FULL",
+    "vcf_res": 0.25,
+    "voice_mode": "LEGATO"
+  },
+  "matrix": [
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.4 },
+    { "from": "SLIDE", "to": "RES", "amount": 0.2 }
+  ]
+}

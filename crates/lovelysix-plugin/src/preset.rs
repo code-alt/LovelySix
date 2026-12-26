@@ -1,0 +1,356 @@
+//! JSON presets: 16 built in, plus whatever is in the user's preset folder.
+//!
+//! A preset lists only parameters; anything it leaves out loads at its default. Master volume, MPE
+//! and oversampling describe the setup rather than the sound, so presets never touch them.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+
+use lovelysix_dsp::matrix::{DEST_NAMES, SOURCE_NAMES};
+use nih_plug::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::params::SynthParams;
+use crate::sequence::SequenceData;
+
+const FORMAT: &str = "lovelysix-preset";
+const SETUP: [&str; 3] = ["volume", "mpe", "quality"];
+
+/// One modulation matrix amount, by the names printed on the panel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Route {
+    pub from: String,
+    pub to: String,
+    pub amount: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preset {
+    pub format: String,
+    pub version: u32,
+    pub name: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub notes: String,
+    /// Switch positions by label, on/off as booleans, everything else as plain numbers.
+    #[serde(default)]
+    pub params: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub matrix: Vec<Route>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<SequenceData>,
+}
+
+/// Turns a stored value into a normalized parameter value.
+fn normalize(ptr: ParamPtr, value: &Value) -> Option<f32> {
+    // SAFETY: every caller got `ptr` from a `SynthParams` it still borrows.
+    let normalized = unsafe {
+        match value {
+            Value::Bool(on) => *on as u8 as f32,
+            Value::Number(n) => ptr.preview_normalized(n.as_f64()? as f32),
+            Value::String(label) => match ptr {
+                ParamPtr::EnumParam(_) => {
+                    // The parser also takes numbers and ignores case; insist on a real label.
+                    let n = ptr.string_to_normalized_value(label)?;
+                    if ptr.normalized_value_to_string(n, false) != *label {
+                        return None;
+                    }
+                    n
+                }
+                _ => ptr.string_to_normalized_value(label)?,
+            },
+            _ => return None,
+        }
+    };
+    (0.0..=1.0).contains(&normalized).then_some(normalized)
+}
+
+/// Rounds to what a person would type, so files stay readable.
+fn tidy(x: f32) -> f64 {
+    if x == 0.0 {
+        return 0.0;
+    }
+    let digits = 5 - x.abs().log10().floor() as i32;
+    let scale = 10f64.powi(digits.clamp(0, 8));
+    (x as f64 * scale).round() / scale
+}
+
+impl Preset {
+    pub fn parse(json: &str) -> Result<Self, String> {
+        let preset: Preset = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        if preset.format != FORMAT {
+            return Err(format!("not a LovelySix preset: {}", preset.format));
+        }
+        if preset.version != 1 {
+            return Err("made by a newer version of LovelySix".to_string());
+        }
+        Ok(preset)
+    }
+
+    pub fn to_json(&self) -> String {
+        // Plain data with string keys always serializes.
+        serde_json::to_string_pretty(self).unwrap_or_default() + "\n"
+    }
+
+    /// Records the current panel.
+    pub fn capture(params: &SynthParams, name: &str) -> Self {
+        let mut values = BTreeMap::new();
+        for (id, ptr, _) in params.param_map() {
+            if SETUP.contains(&id.as_str()) || id.starts_with("mx_") {
+                continue;
+            }
+            // SAFETY: `params` outlives this loop.
+            let value = unsafe {
+                match ptr {
+                    ParamPtr::BoolParam(_) => Value::Bool(ptr.unmodulated_plain_value() > 0.5),
+                    ParamPtr::EnumParam(_) => Value::String(
+                        ptr.normalized_value_to_string(ptr.unmodulated_normalized_value(), false),
+                    ),
+                    ParamPtr::IntParam(_) => Value::from(ptr.unmodulated_plain_value() as i64),
+                    ParamPtr::FloatParam(_) => Value::from(tidy(ptr.unmodulated_plain_value())),
+                }
+            };
+            values.insert(id, value);
+        }
+        let mut matrix = Vec::new();
+        for (s, row) in params.matrix.cells.iter().enumerate() {
+            for (d, cell) in row.iter().enumerate() {
+                let amount = cell.unmodulated_plain_value();
+                if amount.abs() > 1.0e-4 {
+                    matrix.push(Route {
+                        from: SOURCE_NAMES[s].to_string(),
+                        to: DEST_NAMES[d].to_string(),
+                        amount: (amount * 1.0e4).round() / 1.0e4,
+                    });
+                }
+            }
+        }
+        let sequence = SequenceData::read(&params.sequence.0);
+        Self {
+            format: FORMAT.to_string(),
+            version: 1,
+            name: name.to_string(),
+            category: "User".to_string(),
+            author: String::new(),
+            notes: String::new(),
+            params: values,
+            matrix,
+            sequence: (!sequence.steps.is_empty()).then_some(sequence),
+        }
+    }
+
+    /// Normalized values for every parameter this preset mentions, and a list of the entries that
+    /// make no sense to this version.
+    pub fn values(&self, params: &SynthParams) -> (HashMap<ParamPtr, f32>, Vec<String>) {
+        let ids: HashMap<String, ParamPtr> = params
+            .param_map()
+            .into_iter()
+            .filter(|(id, _, _)| !SETUP.contains(&id.as_str()) && !id.starts_with("mx_"))
+            .map(|(id, ptr, _)| (id, ptr))
+            .collect();
+        let (mut values, mut problems) = (HashMap::new(), Vec::new());
+        for (id, value) in &self.params {
+            let Some(ptr) = ids.get(id) else {
+                problems.push(format!("unknown parameter {id}"));
+                continue;
+            };
+            match normalize(*ptr, value) {
+                Some(n) => {
+                    values.insert(*ptr, n);
+                }
+                None => problems.push(format!("{id} cannot be {value}")),
+            }
+        }
+        for route in &self.matrix {
+            let source = SOURCE_NAMES.iter().position(|n| *n == route.from);
+            let dest = DEST_NAMES.iter().position(|n| *n == route.to);
+            match (source, dest) {
+                (Some(s), Some(d)) if route.amount.abs() <= 1.0 => {
+                    let cell = &params.matrix.cells[s][d];
+                    values.insert(cell.as_ptr(), cell.preview_normalized(route.amount));
+                }
+                _ => problems.push(format!("bad route {} > {}", route.from, route.to)),
+            }
+        }
+        (values, problems)
+    }
+
+    /// Moves every control to this preset, telling the host about each one that changes.
+    pub fn load(&self, params: &SynthParams, host: &dyn GuiContext) {
+        let (values, problems) = self.values(params);
+        for problem in problems {
+            nih_log!("Preset {}: {problem}", self.name);
+        }
+        for (id, ptr, _) in params.param_map() {
+            if SETUP.contains(&id.as_str()) {
+                continue;
+            }
+            // SAFETY: `params` is the plugin's own parameter object, which `host` also knows.
+            unsafe {
+                let default = ptr.default_normalized_value();
+                let goal = values.get(&ptr).copied().unwrap_or(default);
+                if (ptr.unmodulated_normalized_value() - goal).abs() > 1.0e-6 {
+                    host.raw_begin_set_parameter(ptr);
+                    host.raw_set_parameter_normalized(ptr, goal);
+                    host.raw_end_set_parameter(ptr);
+                }
+            }
+        }
+        if let Some(sequence) = &self.sequence {
+            sequence.write(&params.sequence.0);
+        }
+        if let Ok(mut name) = params.preset_name.write() {
+            name.clone_from(&self.name);
+        }
+    }
+}
+
+/// The built-in presets, in panel order.
+pub const FACTORY: [&str; 16] = [
+    include_str!("../presets/01-wide-open-sky.json"),
+    include_str!("../presets/02-glass-tide.json"),
+    include_str!("../presets/03-slow-lantern.json"),
+    include_str!("../presets/04-two-rooms.json"),
+    include_str!("../presets/05-choir-of-sixes.json"),
+    include_str!("../presets/06-super-lead.json"),
+    include_str!("../presets/07-torn-sync.json"),
+    include_str!("../presets/08-legato-ribbon.json"),
+    include_str!("../presets/09-ring-foundry.json"),
+    include_str!("../presets/10-tuned-static.json"),
+    include_str!("../presets/11-linear-bells.json"),
+    include_str!("../presets/12-round-bass.json"),
+    include_str!("../presets/13-rubber-circuit.json"),
+    include_str!("../presets/14-ensemble-strings.json"),
+    include_str!("../presets/15-clockwork-garden.json"),
+    include_str!("../presets/16-breathing-machine.json"),
+];
+
+pub fn factory() -> Vec<Preset> {
+    FACTORY
+        .iter()
+        .filter_map(|json| Preset::parse(json).ok())
+        .collect()
+}
+
+/// Where the user's own presets live: `Documents/LovelySix/Presets`.
+pub fn user_folder() -> Option<PathBuf> {
+    Some(dirs::document_dir()?.join("LovelySix").join("Presets"))
+}
+
+/// Reads every valid preset in the user's folder, by name.
+pub fn user() -> Vec<Preset> {
+    let Some(files) = user_folder().and_then(|dir| std::fs::read_dir(dir).ok()) else {
+        return Vec::new();
+    };
+    let mut presets: Vec<Preset> = files
+        .flatten()
+        .filter(|f| f.path().extension().is_some_and(|e| e == "json"))
+        .filter_map(|f| Preset::parse(&std::fs::read_to_string(f.path()).ok()?).ok())
+        .collect();
+    presets.sort_by_key(|p| p.name.to_lowercase());
+    presets
+}
+
+/// A file name Windows accepts, or `None` if nothing usable is left.
+fn file_name(name: &str) -> Option<String> {
+    let kept: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -_".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let kept = kept.trim().trim_matches('-').to_string();
+    let reserved = ["con", "prn", "aux", "nul"].contains(&kept.to_lowercase().as_str());
+    (!kept.is_empty() && !reserved).then(|| format!("{kept}.json"))
+}
+
+/// Saves to the user's folder, replacing a preset of the same name.
+pub fn save(preset: &Preset) -> Result<PathBuf, String> {
+    let folder = user_folder().ok_or("no Documents folder")?;
+    let file = file_name(&preset.name).ok_or("the name needs letters or numbers")?;
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let path = folder.join(file);
+    // Write beside the target first, so a full disk cannot destroy the old version.
+    let part = path.with_extension("part");
+    std::fs::write(&part, preset.to_json()).map_err(|e| e.to_string())?;
+    std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::params::Preview;
+
+    #[test]
+    fn factory_presets_are_valid_and_distinct() {
+        let params = SynthParams::default();
+        let mut names = Vec::new();
+        for json in FACTORY {
+            let preset = Preset::parse(json).unwrap_or_else(|e| panic!("{e}\n{json}"));
+            let (values, problems) = preset.values(&params);
+            assert!(problems.is_empty(), "{}: {problems:?}", preset.name);
+            assert!(values.len() > 5, "{} is nearly empty", preset.name);
+            assert!(!preset.category.is_empty() && !preset.notes.is_empty());
+            let engine = params.engine(&Preview(&values));
+            assert!(!engine.seq.hold, "{} would play by itself", preset.name);
+            assert!(!names.contains(&preset.name), "{} twice", preset.name);
+            names.push(preset.name);
+        }
+    }
+
+    #[test]
+    fn capture_and_reload_agree() {
+        let params = SynthParams::default();
+        params.sequence.0.set_length(7);
+        let preset = Preset::capture(&params, "Init");
+        let again = Preset::parse(&preset.to_json()).unwrap();
+        assert_eq!(preset, again);
+        let (values, problems) = again.values(&params);
+        assert!(problems.is_empty(), "{problems:?}");
+        // Every parameter at its default must come back as its default.
+        for (ptr, n) in values {
+            let default = unsafe { ptr.default_normalized_value() };
+            let name = unsafe { ptr.name().to_string() };
+            assert!((n - default).abs() < 1.0e-4, "{name}: {n} for {default}");
+        }
+    }
+
+    #[test]
+    fn nonsense_is_reported_not_loaded() {
+        let params = SynthParams::default();
+        let mut preset = Preset::capture(&params, "Bad");
+        preset.params.clear();
+        for (id, value) in [
+            ("no_such_thing", Value::from(1)),
+            ("dds1_wave", Value::from("SAWISH")),
+            ("vcf_cutoff", Value::from(1.0e9)),
+            ("vcf_res", Value::Null),
+            ("volume", Value::from(1.0)),
+        ] {
+            preset.params.insert(id.to_string(), value);
+        }
+        let (values, problems) = preset.values(&params);
+        assert!(problems.len() >= 4, "{problems:?}");
+        assert!(values.values().all(|n| (0.0..=1.0).contains(n)));
+        assert!(Preset::parse("{\"format\":\"other\"}").is_err());
+    }
+
+    #[test]
+    fn file_names_are_safe() {
+        assert_eq!(file_name("Pad: 1/2").as_deref(), Some("Pad- 1-2.json"));
+        assert_eq!(file_name("../../x").as_deref(), Some("x.json"));
+        assert_eq!(file_name(" .. "), None);
+        assert_eq!(file_name("NUL"), None);
+    }
+}

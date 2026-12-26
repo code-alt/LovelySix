@@ -1,0 +1,37 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Torn Sync",
+  "category": "Lead",
+  "author": "LovelySix",
+  "notes": "Hard sync swept by ENV 1. The mod wheel tears it further.",
+  "params": {
+    "dds1_wave": "SAW",
+    "dds2_mode": "SYNC",
+    "dds2_tune": 5,
+    "dds2_wave": "SAW",
+    "delay_feedback": 0.35,
+    "delay_level": 0.2,
+    "delay_time": 0.52,
+    "env1_attack": 0.002,
+    "env1_decay": 1.1,
+    "env1_release": 0.3,
+    "env1_sustain": 0.2,
+    "env2_attack": 0.002,
+    "env2_release": 0.2,
+    "glide": 0.03,
+    "lfo2_pitch": 0,
+    "mix": 0.85,
+    "vca_level": 0.75,
+    "vcf_cutoff": 6500,
+    "vcf_drive": "2",
+    "vcf_key": "HALF",
+    "vcf_res": 0.2,
+    "voice_mode": "SOLO"
+  },
+  "matrix": [
+    { "from": "ENV 1", "to": "DDS 2", "amount": 0.75 },
+    { "from": "WHEEL", "to": "DDS 2", "amount": 0.6 },
+    { "from": "LFO 2", "to": "DDS 2", "amount": 0.15 }
+  ]
+}

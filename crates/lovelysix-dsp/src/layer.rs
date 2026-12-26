@@ -20,6 +20,8 @@ use crate::BLOCK;
 
 /// Headroom for six stacked notes per channel.
 const VOICE_GAIN: f32 = 0.25;
+/// The mono modes play one note at a time and can use more of that headroom.
+const MONO_GAIN: f32 = 0.4;
 /// Per-note bend range of MPE controllers, in semitones.
 const MPE_BEND_RANGE: f32 = 48.0;
 const MIDI_CHANNELS: usize = 16;
@@ -208,6 +210,11 @@ impl SynthLayer {
         self.alloc.reset(self.params.voice.binaural);
         self.expression = [Expression::default(); VOICES];
         self.pedal = false;
+    }
+
+    /// Tempo in use, from the host or the panel.
+    pub fn tempo(&self) -> f32 {
+        self.tempo as f32
     }
 
     pub fn active_voices(&self) -> usize {
@@ -688,10 +695,15 @@ impl SynthLayer {
             }
         }
 
+        let gain = if is_mono(self.params.voice.mode) {
+            MONO_GAIN
+        } else {
+            VOICE_GAIN
+        };
         for (c, out) in [&mut *left, &mut *right].into_iter().enumerate() {
             self.decimators[c].process(&mut self.bus[c][..], n, self.oversampling);
             for i in 0..n {
-                out[i] = self.dc[c].tick(self.bus[c][i], self.dc_coef) * VOICE_GAIN;
+                out[i] = self.dc[c].tick(self.bus[c][i], self.dc_coef) * gain;
             }
             self.dc[c].low = flush(self.dc[c].low);
         }

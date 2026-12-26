@@ -9,7 +9,30 @@ authors.workspace = true
 [lib]
 crate-type = ["cdylib", "lib"]
 
+# The bundler looks for the app under this name. Cargo warns that the app and the plugin share a
+# .pdb file name; release builds are stripped, so nothing is lost.
+[[bin]]
+name = "lovelysix_plugin"
+path = "src/main.rs"
+
+[features]
+# Abort if the audio callback ever touches the heap. For debug builds only.
+assert-allocs = ["nih_plug/assert_process_allocs"]
+
 [dependencies]
 lovelysix-dsp = { workspace = true }
 nih_plug = { workspace = true, features = ["standalone"] }
-nih_plug_egui = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+# The versions nih-plug's standalone wrapper uses.
+cpal = "0.15.3"
+midir = "0.9.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
