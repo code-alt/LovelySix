@@ -4,16 +4,16 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use egui_baseview::egui::{
+    epaint::{ClippedPrimitive, Primitive},
+    pos2, vec2, Color32, Context, Event, Id, ImageData, Modifiers, MouseWheelUnit, PointerButton,
+    Pos2, RawInput, Rect, TextureId,
+};
 use lovelysix_plugin::editor::{draw, Panel, HEIGHT, WIDTH};
 use lovelysix_plugin::params::SynthParams;
 use lovelysix_plugin::preset::{self, Preset};
 use lovelysix_plugin::shared::Shared;
 use nih_plug::prelude::*;
-use nih_plug_egui::egui::{
-    epaint::{ClippedPrimitive, Primitive},
-    pos2, vec2, Color32, Context, Event, Id, ImageData, Modifiers, MouseWheelUnit, PointerButton,
-    Pos2, RawInput, Rect, TextureId,
-};
 
 /// A host that writes down what the panel asks for.
 struct Host {
@@ -89,6 +89,11 @@ impl Rig {
             atlas: HashMap::new(),
             shapes: Vec::new(),
         };
+        // Sizes that a test tries out are nobody's preference.
+        std::env::set_var(
+            "LOVELYSIX_SETTINGS",
+            std::env::temp_dir().join("lovelysix-panel-test-settings"),
+        );
         rig.frame(vec![]);
         rig.frame(vec![]);
         rig
@@ -376,7 +381,7 @@ fn keyboard_wheels_and_computer_keys_send_midi() {
         repeat: false,
         modifiers: Modifiers::NONE,
     };
-    use nih_plug_egui::egui::Key;
+    use egui_baseview::egui::Key;
     rig.frame(vec![key(Key::A, true)]);
     rig.frame(vec![key(Key::X, true)]);
     rig.frame(vec![key(Key::A, false), key(Key::X, false)]);
@@ -389,6 +394,26 @@ fn keyboard_wheels_and_computer_keys_send_midi() {
     let mut rig = Rig::new(PluginApi::Vst3, 1.0);
     rig.frame(vec![key(Key::A, true)]);
     assert!(sent(&rig).is_empty());
+}
+
+#[test]
+fn the_corner_resizes_a_plugin_window() {
+    let corner = pos2(WIDTH as f32 - 5.0, HEIGHT as f32 - 5.0);
+    let mut rig = Rig::new(PluginApi::Vst3, 1.0);
+    rig.point(corner);
+    rig.button(corner, true);
+    rig.point(corner + vec2(100.0, 60.0));
+    rig.point(corner + vec2(333.0, 200.0));
+    let wanted = rig.panel.sizing.wanted.take().expect("nothing happened");
+    assert!((wanted - 1.25).abs() < 0.01, "{wanted}");
+    rig.button(corner, false);
+    assert!(rig.changes().is_empty());
+
+    // The app's window has a frame to drag.
+    let mut rig = Rig::new(PluginApi::Standalone, 1.0);
+    assert!(rig.rect(Id::new("corner")).is_none());
+    rig.drag(corner, corner + vec2(50.0, 50.0));
+    assert!(rig.panel.sizing.wanted.is_none());
 }
 
 #[test]
@@ -425,14 +450,14 @@ fn a_long_list_of_own_presets_scrolls() {
     let folder = std::env::temp_dir().join("lovelysix-panel-test");
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
-    for i in 0..40 {
+    for i in 0..120 {
         let name = if i == 2 {
-            "Own 02 with a name as long as they come".to_string()
+            "Own 002 with a name as long as they come".to_string()
         } else {
-            format!("Own {i:02}")
+            format!("Own {i:03}")
         };
         let preset = Preset::capture(&SynthParams::default(), &name);
-        std::fs::write(folder.join(format!("{i}.json")), preset.to_json()).unwrap();
+        std::fs::write(folder.join(format!("{i:03}.json")), preset.to_json()).unwrap();
     }
     let mut rig = Rig::new(PluginApi::Clap, 2.0);
     // SAFETY: Windows keeps its environment behind a lock, and no other test minds which presets
@@ -445,7 +470,11 @@ fn a_long_list_of_own_presets_scrolls() {
     rig.click(list);
     let first = preset::FACTORY.len();
     let shown = |rig: &Rig, i: usize| rig.rect(Id::new(("load", first + i))).is_some();
-    assert!(shown(&rig, 0) && shown(&rig, 31) && !shown(&rig, 32));
+    // A factory sound is in use, so the list opens there.
+    assert!(!shown(&rig, 0));
+    let tab = rig.rect(Id::new(("tab", 1usize))).unwrap().center();
+    rig.click(tab);
+    assert!(shown(&rig, 0) && shown(&rig, 95) && !shown(&rig, 96));
     rig.save("long_list");
 
     for _ in 0..3 {
@@ -457,11 +486,11 @@ fn a_long_list_of_own_presets_scrolls() {
     }
     rig.frame(vec![]);
     rig.frame(vec![]);
-    assert!(!shown(&rig, 7) && shown(&rig, 8) && shown(&rig, 39));
-    let last = rig.rect(Id::new(("load", first + 39))).unwrap().center();
+    assert!(!shown(&rig, 31) && shown(&rig, 32) && shown(&rig, 119));
+    let last = rig.rect(Id::new(("load", first + 119))).unwrap().center();
     rig.click(last);
     let name = rig.params.preset_name.read().unwrap().clone();
-    assert_eq!(name, "Own 39");
+    assert_eq!(name, "Own 119");
     let _ = std::fs::remove_dir_all(&folder);
 }
 
@@ -507,7 +536,13 @@ fn preset_list_and_save_box_open_over_the_panel() {
     let changes = rig.changes();
     assert!(changes.len() > 10, "loading a preset changed {changes:?}");
     let name = rig.params.preset_name.read().unwrap().clone();
-    assert_eq!(name, "Two Rooms");
+    assert_eq!(name, preset::factory()[3].name);
+    // This one has no steps of its own, so the ones from before are gone, and so is their sound.
+    assert!((0..64).all(|i| pattern.step(i).count == 0));
+    assert!(rig
+        .shared
+        .new_patch
+        .load(std::sync::atomic::Ordering::Relaxed));
     // The curtain is gone: the panel takes clicks again.
     rig.frame(vec![]);
     let binaural = places(&rig, rig.params.voice.binaural.name())[0].center();

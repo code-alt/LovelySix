@@ -4,6 +4,7 @@
 //! to, and aborts if Windows returns a larger audio buffer than requested. This finds out what the
 //! machine really offers and passes that on.
 
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use midir::{Ignore, MidiInput, MidiInputConnection};
 use nih_plug::wrapper::standalone::nih_export_standalone_with_args;
 
 use crate::shared::STANDALONE_MIDI;
+use crate::window::{Remembered, STANDALONE};
 use crate::LovelySix;
 
 /// Smallest buffer to ask for, in samples.
@@ -30,7 +32,7 @@ COMMON OPTIONS:
     --midi-input <NAME>       listen to this input only
     --sample-rate <HZ>        default: what the output is set to
     --period-size <SAMPLES>   default: the smallest that works
-    --dpi-scale <FACTOR>      default: the display's own scaling
+    --dpi-scale <FACTOR>      default: the display's own scaling and the last window size
     --backend <NAME>          wasapi (default), jack, or dummy for no sound
 ";
 
@@ -215,8 +217,10 @@ pub fn run(mut args: Vec<String>) -> bool {
         }
     }
     if option(&args, "--dpi-scale", "").is_none() {
-        args.push(format!("--dpi-scale={}", windows::display_scale()));
+        let zoom = Remembered::load().app;
+        args.push(format!("--dpi-scale={}", windows::window_scale(zoom)));
     }
+    STANDALONE.store(true, Relaxed);
     // Keep the ports open for as long as the app runs.
     let _midi = match option(&args, "--midi-input", "") {
         Some(_) => Vec::new(),
@@ -248,7 +252,8 @@ mod windows {
         }
     }
 
-    pub fn display_scale() -> f32 {
+    /// Scale for a window `zoom` times the usual size, or less if it would not fit the display.
+    pub fn window_scale(zoom: f32) -> f32 {
         use windows_sys::Win32::UI::HiDpi::{
             SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE,
         };
@@ -265,7 +270,7 @@ mod windows {
         let scale = dpi as f32 / 96.0;
         let across = (w as f32 - 20.0 * scale) / WIDTH as f32;
         let down = (h as f32 - 48.0 * scale) / HEIGHT as f32;
-        scale.min(across).min(down).clamp(0.5, 4.0)
+        (scale * zoom).min(across).min(down).clamp(0.5, 4.0)
     }
 
     pub fn complain(message: &str) {
@@ -288,8 +293,8 @@ mod windows {
 mod windows {
     pub fn attach_console() {}
 
-    pub fn display_scale() -> f32 {
-        1.0
+    pub fn window_scale(zoom: f32) -> f32 {
+        zoom
     }
 
     pub fn complain(message: &str) {

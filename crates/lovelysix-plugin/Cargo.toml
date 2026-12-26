@@ -22,7 +22,10 @@ assert-allocs = ["nih_plug/assert_process_allocs"]
 [dependencies]
 lovelysix-dsp = { workspace = true }
 nih_plug = { workspace = true, features = ["standalone"] }
-nih_plug_egui = { workspace = true }
+egui-baseview = { path = "../../vendor/egui-baseview" }
+# The versions egui-baseview uses.
+baseview = { git = "https://github.com/RustAudio/baseview.git", rev = "9a0b42c09d712777b2edb4c5e0cb6baf21e988f0" }
+raw-window-handle = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"
@@ -36,8 +39,10 @@ png = "0.17"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_System_Console",
     "Win32_System_Threading",
+    "Win32_UI_Controls",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",

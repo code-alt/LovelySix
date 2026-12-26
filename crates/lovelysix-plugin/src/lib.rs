@@ -19,6 +19,7 @@ pub mod preset;
 pub mod sequence;
 pub mod shared;
 pub mod standalone;
+pub mod window;
 
 use params::{Live, SynthParams};
 use shared::{Shared, STANDALONE_MIDI};
@@ -251,6 +252,7 @@ impl Plugin for LovelySix {
         self.layer.silence();
         self.shared.inbox.clear();
         self.shared.clear_keys();
+        self.shared.new_patch.store(false, Relaxed);
         self.freeze = false;
         self.follow_params();
         self.layer.snap_params();
@@ -262,6 +264,9 @@ impl Plugin for LovelySix {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        if self.shared.new_patch.swap(false, Relaxed) {
+            self.layer.change_patch();
+        }
         self.follow_params();
 
         // The standalone wrapper reports a song that is always playing at a fixed tempo. There the

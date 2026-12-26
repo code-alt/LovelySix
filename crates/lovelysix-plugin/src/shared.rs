@@ -1,6 +1,6 @@
 //! Lock-free exchange between the audio thread, the interface and the standalone's MIDI ports.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 
 const SLOTS: usize = 256;
 
@@ -103,6 +103,8 @@ pub struct Shared {
     pub peak: [Level; 2],
     /// Tempo in use, from the host or the panel.
     pub tempo: Level,
+    /// Set just before a preset is loaded: whatever still sounds belongs to the old one.
+    pub new_patch: AtomicBool,
     keys: [AtomicU64; 2],
 }
 

@@ -9,7 +9,6 @@
 //!   the host's own shortcuts keep working. Hosts may also pick keys out of their message queue for
 //!   those shortcuts before any window sees them; meanwhile a hook delivers them to the panel.
 
-use std::any::Any;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::Arc;
 
@@ -18,57 +17,14 @@ use nih_plug::prelude::*;
 /// The panel's window while it is open, 0 otherwise.
 pub type Window = Arc<AtomicIsize>;
 
-/// An editor that notes down which window it opened.
-pub struct Tracked {
-    pub inner: Box<dyn Editor>,
-    pub window: Window,
+/// Finds the panel's window just after it was opened inside `parent`.
+pub fn panel_in(parent: ParentWindowHandle) -> isize {
+    platform::panel_in(parent)
 }
 
-struct Open {
-    window: Window,
-    _inner: Box<dyn Any + Send>,
-}
-
-impl Drop for Open {
-    fn drop(&mut self) {
-        // Runs before the window closes. No hook may outlive it.
-        platform::give_back(self.window.swap(0, Relaxed));
-    }
-}
-
-impl Editor for Tracked {
-    fn spawn(
-        &self,
-        parent: ParentWindowHandle,
-        context: Arc<dyn GuiContext>,
-    ) -> Box<dyn Any + Send> {
-        let inner = self.inner.spawn(parent, context);
-        self.window.store(platform::panel_in(parent), Relaxed);
-        Box::new(Open {
-            window: self.window.clone(),
-            _inner: inner,
-        })
-    }
-
-    fn size(&self) -> (u32, u32) {
-        self.inner.size()
-    }
-
-    fn set_scale_factor(&self, factor: f32) -> bool {
-        self.inner.set_scale_factor(factor)
-    }
-
-    fn param_value_changed(&self, id: &str, normalized_value: f32) {
-        self.inner.param_value_changed(id, normalized_value);
-    }
-
-    fn param_modulation_changed(&self, id: &str, modulation_offset: f32) {
-        self.inner.param_modulation_changed(id, modulation_offset);
-    }
-
-    fn param_values_changed(&self) {
-        self.inner.param_values_changed();
-    }
+/// Lets go of the keyboard. Has to happen before the window closes: no hook may outlive it.
+pub fn release(window: isize) {
+    platform::give_back(window);
 }
 
 /// Keeps the focus where it belongs. Lives in the panel and is asked once per frame.

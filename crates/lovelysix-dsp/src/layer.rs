@@ -25,6 +25,11 @@ const MONO_GAIN: f32 = 0.4;
 /// Per-note bend range of MPE controllers, in semitones.
 const MPE_BEND_RANGE: f32 = 48.0;
 const MIDI_CHANNELS: usize = 16;
+/// Seconds over which the old sound fades when the patch changes. Just enough not to click.
+const CUT_FADE: f32 = 0.003;
+/// Seconds after a patch change during which controls jump instead of gliding. Hosts pass the new
+/// settings on in their own time, a block or two later.
+const CUT_SETTLE: f32 = 0.08;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct DcBlock {
@@ -102,6 +107,12 @@ pub struct SynthLayer {
     chorus: Chorus,
     delay: Delay,
     peak: [f32; 2],
+
+    /// The last moments of the previous patch, and how much of them has been played.
+    tail: [Box<[f32]>; 2],
+    tail_at: usize,
+    /// Samples left in which controls jump.
+    settle: usize,
 }
 
 impl SynthLayer {
@@ -109,6 +120,7 @@ impl SynthLayer {
     /// layers with different seeds behave like two different units.
     pub fn new(rate: f32, seed: u32) -> Self {
         let params = LayerParams::default();
+        let tail = ((CUT_FADE * rate) as usize).max(1);
         Self {
             rate,
             oversampling: Oversampling::X4,
@@ -141,6 +153,9 @@ impl SynthLayer {
             chorus: Chorus::new(rate),
             delay: Delay::new(rate),
             peak: [0.0; 2],
+            tail: std::array::from_fn(|_| vec![0.0; tail].into_boxed_slice()),
+            tail_at: tail,
+            settle: 0,
             params,
         }
     }
@@ -201,6 +216,48 @@ impl SynthLayer {
             d.reset();
         }
         self.dc = Default::default();
+    }
+
+    /// Makes room for another patch: ends every note and echo at once. Call it before the new
+    /// settings arrive. Wheels, bender and pedal stay where the player has them.
+    ///
+    /// The old sound is played on for a few milliseconds, fading, beneath whatever comes next.
+    pub fn change_patch(&mut self) {
+        let [mut left, mut right] = std::mem::take(&mut self.tail);
+        let len = left.len();
+        // An unfinished fade from the patch before last goes along.
+        for tail in [&mut left, &mut right] {
+            tail.copy_within(self.tail_at.., 0);
+            tail[len - self.tail_at..].fill(0.0);
+        }
+        let mut block = [[0.0; BLOCK]; 2];
+        let mut at = 0;
+        while at < len {
+            let n = (len - at).min(BLOCK);
+            let [l, r] = &mut block;
+            self.render_block(&mut l[..n], &mut r[..n]);
+            for i in 0..n {
+                let x = 1.0 - (at + i) as f32 / len as f32;
+                let gain = x * x * (3.0 - 2.0 * x);
+                left[at + i] += l[i] * gain;
+                right[at + i] += r[i] * gain;
+            }
+            at += n;
+        }
+        self.tail = [left, right];
+        self.tail_at = 0;
+
+        let pedal = self.pedal;
+        self.silence_voices();
+        self.pedal = pedal;
+        self.seq.reset(&self.pattern);
+        self.chorus.clear();
+        self.delay.clear();
+        for d in &mut self.decimators {
+            d.reset();
+        }
+        self.dc = Default::default();
+        self.settle = (CUT_SETTLE * self.rate) as usize;
     }
 
     fn silence_voices(&mut self) {
@@ -558,6 +615,11 @@ impl SynthLayer {
         self.tempo = self.seq.sync(transport, self.rate);
         self.aim_performance();
         self.lock_lfo1(transport);
+        if self.settle > 0 {
+            self.settle = self.settle.saturating_sub(total);
+            self.snap_params();
+            self.delay.jump();
+        }
 
         let mut start = 0;
         while start < total {
@@ -573,6 +635,16 @@ impl SynthLayer {
             self.seq.advance(n);
             start += n;
         }
+        let fading = (self.tail[0].len() - self.tail_at).min(total);
+        for (tail, out) in self.tail.iter().zip([&mut *left, &mut *right]) {
+            for (x, old) in out
+                .iter_mut()
+                .zip(&tail[self.tail_at..self.tail_at + fading])
+            {
+                *x += old;
+            }
+        }
+        self.tail_at += fading;
         for (peak, out) in self.peak.iter_mut().zip([left, right]) {
             *peak = out.iter().fold(*peak, |m, x| m.max(x.abs()));
         }
@@ -742,6 +814,7 @@ impl SynthLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::params::ChorusMode;
 
     fn run(s: &mut SynthLayer, samples: usize) -> (Vec<f32>, Vec<f32>) {
         let (mut l, mut r) = (vec![0.0; samples], vec![0.0; samples]);
@@ -759,6 +832,75 @@ mod tests {
             "layer B heard layer A's note"
         );
         assert!(run(&mut a, 4_800).0.iter().any(|x| x.abs() > 0.01));
+    }
+
+    #[test]
+    fn a_new_patch_starts_from_silence() {
+        let mut old = LayerParams::default();
+        old.env2.release = 6.0;
+        old.fx.chorus = ChorusMode::Both;
+        old.fx.delay_level = 0.8;
+        old.fx.delay_feedback = 0.95;
+        let mut new = LayerParams::default();
+        new.fx.delay_level = 0.8;
+        new.fx.delay_feedback = 0.95;
+
+        let mut s = SynthLayer::new(48_000.0, 1);
+        s.set_params(&old);
+        s.snap_params();
+        for n in [48, 55, 64] {
+            s.note_on(NoteId::new(0, n), 1.0);
+        }
+        let before = run(&mut s, 48_000).0;
+        let step = |x: &[f32]| x.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+
+        // Twice in a row, as when clicking through a list.
+        s.change_patch();
+        let mut after = run(&mut s, 48).0;
+        s.change_patch();
+        // The settings arrive a little later.
+        after.extend(run(&mut s, 64).0);
+        s.set_params(&new);
+        after.extend(run(&mut s, 48_000).0);
+        assert_eq!(s.active_voices(), 0);
+        let fade = (2.0 * CUT_FADE * 48_000.0) as usize;
+        assert!(after[..20].iter().any(|x| x.abs() > 0.001), "cut off hard");
+        assert!(
+            after[fade..].iter().all(|x| *x == 0.0),
+            "the old sound goes on"
+        );
+        let joined: Vec<f32> = before[47_990..].iter().chain(&after).copied().collect();
+        let (now, usual) = (step(&joined), step(&before));
+        assert!(now < usual * 1.5, "a click: {now} after {usual}");
+
+        s.note_on(NoteId::new(0, 60), 1.0);
+        assert!(run(&mut s, 4_800).0.iter().any(|x| x.abs() > 0.01));
+    }
+
+    #[test]
+    fn a_note_right_after_a_new_patch_sounds_like_the_patch() {
+        // Settings that normally glide have to be there from the first sample.
+        let mut old = LayerParams::default();
+        old.vcf.cutoff_hz = 60.0;
+        old.fx.delay_time = 0.9;
+        let mut new = LayerParams::default();
+        new.voice.drift = 0.0;
+        new.vcf.cutoff_hz = 9_000.0;
+        new.fx.delay_time = 0.2;
+        new.fx.delay_level = 0.5;
+        let play = |before: &LayerParams| {
+            let mut s = SynthLayer::new(48_000.0, 1);
+            s.set_params(before);
+            s.snap_params();
+            s.change_patch();
+            s.set_params(&new);
+            s.note_on(NoteId::new(0, 60), 1.0);
+            run(&mut s, 24_000).0
+        };
+        let (same, other) = (play(&new), play(&old));
+        for (i, (a, b)) in same.iter().zip(&other).enumerate() {
+            assert!((a - b).abs() < 1.0e-4, "sample {i}: {b} instead of {a}");
+        }
     }
 
     #[test]

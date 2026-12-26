@@ -1,10 +1,10 @@
 //! Sliders, switches, lamps and buttons. Everything is painted by hand and placed by the caller.
 
-use nih_plug::prelude::*;
-use nih_plug_egui::egui::{
+use egui_baseview::egui::{
     pos2, vec2, Align2, Color32, Id, Painter, PointerButton, Pos2, Rect, Response, Sense,
     StrokeKind, Ui,
 };
+use nih_plug::prelude::*;
 
 use super::theme::*;
 

@@ -200,6 +200,7 @@ pub struct Delay {
     tone_coef: f32,
     low_coef: f32,
     rate: f32,
+    jump: bool,
 }
 
 impl Delay {
@@ -218,6 +219,7 @@ impl Delay {
             tone_coef: 1.0 - (-std::f32::consts::TAU * 7_500.0 / rate).exp(),
             low_coef: 1.0 - (-std::f32::consts::TAU * 60.0 / rate).exp(),
             rate,
+            jump: false,
         }
     }
 
@@ -225,6 +227,12 @@ impl Delay {
         // Whole samples, so a loop at rest is not dulled by interpolation.
         let goal = (s.seconds.clamp(0.001, MAX_DELAY) as f64 * self.rate as f64).round();
         let hold = if s.freeze { 1.0 } else { 0.0 };
+        if std::mem::take(&mut self.jump) {
+            self.samples = goal;
+            self.feedback = s.feedback.clamp(0.0, 1.0);
+            self.level = s.level.clamp(0.0, 1.0);
+            self.frozen = hold;
+        }
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             self.samples += (goal - self.samples) * self.glide;
             if (goal - self.samples).abs() < 0.01 {
@@ -258,6 +266,11 @@ impl Delay {
         self.lines.iter_mut().for_each(Line::clear);
         self.tone = Default::default();
         self.low = [0.0; 2];
+    }
+
+    /// Takes the next settings over at once instead of gliding there.
+    pub fn jump(&mut self) {
+        self.jump = true;
     }
 }
 

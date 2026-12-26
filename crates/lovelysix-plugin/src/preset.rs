@@ -182,7 +182,8 @@ impl Preset {
         (values, problems)
     }
 
-    /// Moves every control to this preset, telling the host about each one that changes.
+    /// Moves every control to this preset, telling the host about each one that changes, and
+    /// replaces the step pattern. A preset without one leaves it empty.
     pub fn load(&self, params: &SynthParams, host: &dyn GuiContext) {
         let (values, problems) = self.values(params);
         for problem in problems {
@@ -203,8 +204,11 @@ impl Preset {
                 }
             }
         }
-        if let Some(sequence) = &self.sequence {
-            sequence.write(&params.sequence.0);
+        let pattern = &params.sequence.0;
+        pattern.set_recording(false);
+        match &self.sequence {
+            Some(sequence) => sequence.write(pattern),
+            None => pattern.clear(),
         }
         if let Ok(mut name) = params.preset_name.write() {
             name.clone_from(&self.name);

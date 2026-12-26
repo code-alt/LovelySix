@@ -6,6 +6,7 @@ members = [
     "crates/lovelysix-verify",
     "xtask",
 ]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,7 +17,6 @@ authors = ["code-alt"]
 [workspace.dependencies]
 lovelysix-dsp = { path = "crates/lovelysix-dsp" }
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683" }
-nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683" }
 nih_plug_xtask = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683" }
 
 # The engine is unusably slow without optimisation, so tests and debug builds

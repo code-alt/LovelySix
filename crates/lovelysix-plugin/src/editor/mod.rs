@@ -3,22 +3,22 @@
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 
+use egui_baseview::egui::{
+    self, pos2, vec2, Align2, Color32, Id, Key, PointerButton, Pos2, Rect, Sense, Shape,
+    StrokeKind, Ui,
+};
 use lovelysix_dsp::fx::{delay_division, delay_seconds, synced_delay};
 use lovelysix_dsp::lfo;
 use lovelysix_dsp::matrix::{DESTS, DEST_NAMES, SOURCES, SOURCE_NAMES};
 use lovelysix_dsp::seq::{division_at, Step, DIVISIONS, STEPS};
 use lovelysix_dsp::wavetable::{self, WaveBank, WAVE_NAMES};
 use nih_plug::prelude::*;
-use nih_plug_egui::egui::{
-    self, pos2, vec2, Align2, Color32, Id, Key, PointerButton, Pos2, Rect, Sense, Shape,
-    StrokeKind, Ui,
-};
-use nih_plug_egui::{create_egui_editor, EguiState};
 
-use crate::keyboard::{Keyboard, Tracked};
+use crate::keyboard::Keyboard;
 use crate::params::{hertz_text, seconds_text, LfoRange, Super, SynthParams, Wave1};
 use crate::preset::{self, Preset};
 use crate::shared::Shared;
+use crate::window::{PanelEditor, Remembered, Sizing, LARGEST, SMALLEST};
 
 pub mod theme;
 pub mod widgets;
@@ -51,6 +51,9 @@ const KEYS: [Key; 18] = [
     Key::Quote,
 ];
 
+/// Presets in a bank.
+const BANK: usize = 16;
+
 /// The on-screen keyboard, C1 to C7.
 const LOWEST: u8 = 24;
 const HIGHEST: u8 = 96;
@@ -81,8 +84,11 @@ pub struct Panel {
     /// Lowest octave of the computer keyboard.
     octave: i32,
     typed: [Option<u8>; KEYS.len()],
-    keyboard: Keyboard,
-    /// Rows the user's presets are scrolled by.
+    pub(crate) keyboard: Keyboard,
+    pub sizing: Sizing,
+    /// The preset list shows the user's own presets instead of the factory banks.
+    own: bool,
+    /// Entries the user's presets are scrolled by.
     scroll: usize,
     clicked: Option<u8>,
     pitch: f32,
@@ -104,6 +110,8 @@ impl Panel {
             octave: 4,
             typed: [None; KEYS.len()],
             keyboard: Keyboard::default(),
+            sizing: Sizing::default(),
+            own: false,
             scroll: 0,
             clicked: None,
             pitch: 0.0,
@@ -128,6 +136,8 @@ impl Panel {
     }
 
     fn load(&self, preset: &Preset, setter: &ParamSetter) {
+        // First of all, so the old sound is gone before its settings start to change.
+        self.shared.new_patch.store(true, Relaxed);
         preset.load(&self.params, setter.raw_context);
     }
 
@@ -191,10 +201,7 @@ pub fn create(params: Arc<SynthParams>, shared: Arc<Shared>) -> Option<Box<dyn E
 
 /// The same for a panel that has been set up already.
 pub fn open(panel: Panel) -> Option<Box<dyn Editor>> {
-    let window = panel.keyboard.window.clone();
-    let state = EguiState::from_size(WIDTH, HEIGHT);
-    let inner = create_egui_editor(state, panel, |_, _| {}, draw)?;
-    Some(Box::new(Tracked { inner, window }))
+    Some(Box::new(PanelEditor::new(panel)))
 }
 
 /// Draws one frame and handles its input.
@@ -235,6 +242,7 @@ pub fn draw(ctx: &egui::Context, setter: &ParamSetter, panel: &mut Panel) {
             keyboard(&mut kit, p, panel, row.rest());
 
             header(&mut kit, p, panel);
+            corner(&mut kit, panel);
             let readout = kit.readout.take();
             screen(&mut kit, panel, readout);
 
@@ -245,6 +253,64 @@ pub fn draw(ctx: &egui::Context, setter: &ParamSetter, panel: &mut Panel) {
             }
             keyboard_input(ui, setter, panel);
         });
+}
+
+/// The corner that resizes the window. The app's window has a frame for that.
+fn corner(kit: &mut Kit, panel: &mut Panel) {
+    if kit.setter.raw_context.plugin_api() == PluginApi::Standalone {
+        return;
+    }
+    let end = pos2(WIDTH as f32, HEIGHT as f32);
+    let r = Rect::from_min_max(end - vec2(15.0, 15.0), end);
+    let response = kit
+        .ui
+        .interact(r, Id::new("corner"), Sense::click_and_drag())
+        .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+    let lit = response.hovered() || response.dragged();
+    for i in 1..=3 {
+        let d = 4.0 * i as f32;
+        let ends = [end - vec2(d + 1.0, 2.0), end - vec2(2.0, d + 1.0)];
+        let ink = if lit { INK } else { FAINT };
+        kit.painter().line_segment(ends, pen(1.0, ink));
+    }
+
+    let sizing = &mut panel.sizing;
+    let zoom = sizing.zoom.get();
+    let ppp = kit.ui.ctx().pixels_per_point();
+    // Pointer in units the window size is given in. They do not change while the panel scales.
+    let pointer = kit.ui.input(|i| i.pointer.latest_pos());
+    if response.drag_started() {
+        let display = ppp / zoom;
+        // The drag is only recognised some pixels after the press.
+        let pressed = kit.ui.input(|i| i.pointer.press_origin());
+        sizing.grab = pressed.map(|p| {
+            let away = (end - p) * zoom;
+            (away.x, away.y, display)
+        });
+    }
+    if let (true, Some(p), Some((x, y, display))) = (response.dragged(), pointer, sizing.grab) {
+        let at = p * ppp / display;
+        let across = (at.x + x) / WIDTH as f32;
+        let down = (at.y + y) / HEIGHT as f32;
+        let goal = across.max(down).clamp(SMALLEST, LARGEST);
+        if (goal - zoom).abs() * WIDTH as f32 >= 1.0 {
+            sizing.wanted = Some(goal);
+        }
+    }
+    if response.double_clicked() {
+        sizing.wanted = Some(1.0);
+    }
+    if response.drag_stopped() || response.double_clicked() {
+        sizing.grab = None;
+        let goal = sizing.wanted.unwrap_or(zoom);
+        Remembered::update(|sizes| sizes.plugin = goal);
+    }
+    if lit {
+        kit.readout = Some(Readout {
+            name: "WINDOW SIZE".to_string(),
+            value: format!("{:.0} %", zoom * 100.0),
+        });
+    }
 }
 
 /// Hands out plates from left to right.
@@ -1112,17 +1178,19 @@ fn screen(kit: &mut Kit, panel: &mut Panel, readout: Option<Readout>) {
 
     let left = Rect::from_min_max(r.min, pos2(middle, r.bottom()));
     let response = kit.ui.interact(left, Id::new("preset"), Sense::click());
+    let name = panel.preset_name();
     if response.clicked() {
         panel.user = preset::user();
         panel.overlay = Overlay::Browse;
+        panel.own = panel.user.iter().any(|p| p.name == name);
     }
-    let name = panel.preset_name();
     let found = panel.presets().position(|p| p.name == name);
     let small = match found {
-        Some(i) => {
-            let category = panel.presets().nth(i).map_or("", |p| p.category.as_str());
-            format!("{:02}  {}", i + 1, category.to_uppercase())
+        Some(i) if i < panel.factory.len() => {
+            let kind = panel.factory[i].category.to_uppercase();
+            format!("{}  {kind}", place(i))
         }
+        Some(_) => "YOURS".to_string(),
         None => "PRESET".to_string(),
     };
     let ink = if response.hovered() {
@@ -1203,69 +1271,92 @@ fn curtain(ui: &Ui, window: Rect) -> bool {
     outside.clicked() || ui.input(|i| i.key_pressed(Key::Escape))
 }
 
+/// Where a factory preset is: a bank letter and a number.
+fn place(index: usize) -> String {
+    let bank = (b'A' + (index / BANK) as u8) as char;
+    format!("{bank}{:02}", index % BANK + 1)
+}
+
+/// The preset list: every factory bank side by side, or the user's own presets.
 fn browser(ui: &Ui, setter: &ParamSetter, panel: &mut Panel) {
-    const ROWS: usize = 16;
-    const COLUMN: f32 = 240.0;
-    const YOURS: usize = 2 * ROWS;
-    let split = panel.factory.len();
-    let factory = split.div_ceil(ROWS);
-    let columns = factory + panel.user.len().max(1).div_ceil(ROWS).min(2);
-    let size = vec2(COLUMN * columns as f32 + 24.0, 27.0 * ROWS as f32 + 84.0);
-    let window = Rect::from_min_size(pos2(60.0, 54.0), size);
+    const COLUMNS: usize = 6;
+    const COLUMN: f32 = 214.0;
+    const ROW: f32 = 26.0;
+    let size = vec2(
+        COLUMN * COLUMNS as f32 + 24.0,
+        ROW * BANK as f32 + 24.0 + 86.0,
+    );
+    let window = Rect::from_min_size(pos2(12.0, 54.0), size);
     let mut open = !curtain(ui, window);
     let painter = ui.painter();
-    let origin = window.min + vec2(12.0, 12.0);
-    spaced(
-        painter,
-        origin,
-        Align2::LEFT_TOP,
-        "FACTORY",
-        12.0,
-        1.2,
-        AMBER,
-    );
-    let second = origin + vec2(COLUMN * factory as f32, 0.0);
-    spaced(painter, second, Align2::LEFT_TOP, "YOURS", 12.0, 1.2, TEAL);
-    // More than fit are reached with the wheel.
-    let hidden = panel.user.len().saturating_sub(YOURS);
-    if hidden > 0 {
-        let wheel = ui.input(|i| i.raw_scroll_delta.y);
-        let by = if wheel == 0.0 {
-            0
-        } else {
-            -(wheel.signum() as isize) * 4
-        };
-        panel.scroll = panel.scroll.saturating_add_signed(by);
-        let at = pos2(window.right() - 24.0, origin.y);
-        let text = "WHEEL FOR MORE";
-        label(painter, at, Align2::RIGHT_TOP, text, 10.5, FAINT);
+    let origin = window.min + vec2(12.0, 10.0);
+
+    let tabs = [("FACTORY", AMBER, false), ("YOURS", TEAL, true)];
+    for (i, (name, color, own)) in tabs.into_iter().enumerate() {
+        let r = Rect::from_min_size(origin + vec2(86.0 * i as f32, 0.0), vec2(80.0, 21.0));
+        let response = ui.interact(r, Id::new(("tab", i)), Sense::click());
+        if response.clicked() {
+            panel.own = own;
+        }
+        let lit = panel.own == own;
+        widgets::button(painter, r, name, color, lit, response.hovered());
     }
-    panel.scroll = panel.scroll.min(hidden);
-    if panel.user.is_empty() {
-        let at = second + vec2(0.0, 28.0);
-        label(
-            painter,
-            at,
-            Align2::LEFT_TOP,
-            "SAVE puts your own sounds here.",
-            12.0,
-            FAINT,
-        );
-    }
-    let current = panel.preset_name();
-    let mut notes = "Click a sound to load it. The panel keeps playing.".to_string();
-    for (i, preset) in panel.presets().enumerate() {
-        let (column, row) = if i < split {
-            (i / ROWS, i % ROWS)
-        } else {
-            let place = (i - split).wrapping_sub(panel.scroll);
-            if place >= YOURS {
-                continue;
+
+    let split = panel.factory.len();
+    let room = COLUMNS * BANK;
+    let (first, count) = if panel.own {
+        // More than fit are reached with the wheel, a column at a time.
+        let hidden = panel.user.len().saturating_sub(room).div_ceil(BANK) * BANK;
+        if hidden > 0 {
+            let wheel = ui.input(|i| i.raw_scroll_delta.y);
+            if wheel < 0.0 {
+                panel.scroll += BANK;
+            } else if wheel > 0.0 {
+                panel.scroll = panel.scroll.saturating_sub(BANK);
             }
-            (factory + place / ROWS, place % ROWS)
-        };
-        let min = origin + vec2(COLUMN * column as f32, 22.0 + 27.0 * row as f32);
-        let r = Rect::from_min_size(min, vec2(COLUMN - 12.0, 25.0));
+            let at = pos2(window.right() - 14.0, origin.y + 10.0);
+            let text = "WHEEL FOR MORE";
+            label(painter, at, Align2::RIGHT_CENTER, text, 10.5, FAINT);
+        }
+        panel.scroll = panel.scroll.min(hidden);
+        (split + panel.scroll, panel.user.len() - panel.scroll)
+    } else {
+        (0, split)
+    };
+
+    let top = origin.y + 30.0;
+    if panel.own && panel.user.is_empty() {
+        let at = pos2(origin.x + 6.0, top + 24.0);
+        let text = "SAVE puts your own sounds here.";
+        label(painter, at, Align2::LEFT_TOP, text, 13.0, FAINT);
+    }
+    if !panel.own {
+        for bank in 0..split.div_ceil(BANK).min(COLUMNS) {
+            let at = pos2(origin.x + COLUMN * bank as f32 + 6.0, top);
+            let title = format!("BANK {}", (b'A' + bank as u8) as char);
+            spaced(painter, at, Align2::LEFT_TOP, &title, 11.5, 1.2, AMBER);
+        }
+    }
+
+    let current = panel.preset_name();
+    let mut notes = if panel.own {
+        "Click a sound to load it."
+    } else {
+        "Click a sound to load it. Each bank starts with its best."
+    }
+    .to_string();
+    for (i, preset) in panel
+        .presets()
+        .enumerate()
+        .skip(first)
+        .take(count.min(room))
+    {
+        let (column, row) = ((i - first) / BANK, (i - first) % BANK);
+        let min = pos2(
+            origin.x + COLUMN * column as f32,
+            top + 18.0 + ROW * row as f32,
+        );
+        let r = Rect::from_min_size(min, vec2(COLUMN - 8.0, ROW - 2.0));
         let response = ui.interact(r, Id::new(("load", i)), Sense::click());
         let chosen = preset.name == current;
         if response.hovered() || chosen {
@@ -1275,37 +1366,24 @@ fn browser(ui: &Ui, setter: &ParamSetter, panel: &mut Panel) {
             notes.clone_from(&preset.notes);
         }
         let y = r.center().y;
-        let color = if i < split { AMBER } else { TEAL };
-        let number = format!("{:02}", i + 1);
-        label(
-            painter,
-            pos2(r.left() + 8.0, y),
-            Align2::LEFT_CENTER,
-            &number,
-            11.0,
-            color,
-        );
-        // Your own have no category, so their names get the room.
-        let kind = if i < split {
-            preset.category.to_uppercase()
+        let (number, color, kind) = if i < split {
+            let kind = preset.category.to_uppercase();
+            (format!("{:02}", i % BANK + 1), AMBER, kind)
         } else {
-            String::new()
+            // Your own have no category, so their names get the room.
+            (format!("{:02}", i - split + 1), TEAL, String::new())
         };
-        let kind = label(
-            painter,
-            pos2(r.right() - 8.0, y),
-            Align2::RIGHT_CENTER,
-            &kind,
-            10.0,
-            FAINT,
-        );
-        let room = Rect::from_min_max(r.min, pos2(kind.left() - 6.0, r.bottom()));
+        let left = pos2(r.left() + 6.0, y);
+        let number = label(painter, left, Align2::LEFT_CENTER, &number, 11.0, color);
+        let right = pos2(r.right() - 6.0, y);
+        let kind = label(painter, right, Align2::RIGHT_CENTER, &kind, 9.5, FAINT);
+        let room = Rect::from_min_max(r.min, pos2(kind.left() - 4.0, r.bottom()));
         label(
             &painter.with_clip_rect(room),
-            pos2(r.left() + 34.0, y),
+            pos2(number.right().max(r.left() + 20.0) + 6.0, y),
             Align2::LEFT_CENTER,
             &preset.name,
-            13.5,
+            13.0,
             INK,
         );
         if response.clicked() {
@@ -1314,8 +1392,8 @@ fn browser(ui: &Ui, setter: &ParamSetter, panel: &mut Panel) {
         }
     }
     let foot = Rect::from_min_max(
-        pos2(window.left() + 14.0, window.bottom() - 44.0),
-        window.max - vec2(14.0, 8.0),
+        pos2(window.left() + 18.0, window.bottom() - 40.0),
+        window.max - vec2(14.0, 6.0),
     );
     let galley = painter.layout(notes, egui::FontId::proportional(12.5), INK, foot.width());
     painter.galley(foot.min, galley, INK);

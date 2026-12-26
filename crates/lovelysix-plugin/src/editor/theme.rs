@@ -1,6 +1,6 @@
 //! Colours and lettering of the panel.
 
-use nih_plug_egui::egui::{
+use egui_baseview::egui::{
     text::{LayoutJob, TextFormat},
     Align2, Color32, FontId, Painter, Pos2, Rect, Stroke,
 };
@@ -69,6 +69,6 @@ pub fn spaced(
     let rect = anchor.anchor_size(at, galley.size());
     let min = rect.min.round();
     painter.galley(min, galley.clone(), color);
-    painter.galley(min + nih_plug_egui::egui::vec2(0.4, 0.0), galley, color);
+    painter.galley(min + egui_baseview::egui::vec2(0.4, 0.0), galley, color);
     rect
 }

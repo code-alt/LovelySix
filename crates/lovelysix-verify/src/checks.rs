@@ -562,6 +562,7 @@ fn real_time_safety() -> Vec<Outcome> {
                 s.pitch_bend(1 + n, 0.3);
                 s.process(&mut buf.left, &mut buf.right, &Transport::default());
                 if n == 7 {
+                    s.change_patch();
                     s.set_params(&next);
                     s.sustain(true);
                 }
