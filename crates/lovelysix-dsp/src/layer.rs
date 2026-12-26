@@ -60,7 +60,7 @@ pub struct Lights {
     pub lfo1: f32,
     pub env1: f32,
     /// One bit per sounding voice.
-    pub voices: u16,
+    pub voices: u32,
     /// Highest output level since the last reading.
     pub peak: [f32; 2],
 }
@@ -117,7 +117,7 @@ impl SynthLayer {
             routing: Routing::default(),
             bank: WaveBank::shared(),
             voices: std::array::from_fn(|i| Voice::new(i, seed, rate)),
-            alloc: Allocator::new(params.voice.binaural),
+            alloc: Allocator::new(params.voice.binaural, params.voice.double),
             expression: [Expression::default(); VOICES],
             started: 0,
             mpe: false,
@@ -161,6 +161,7 @@ impl SynthLayer {
 
     pub fn set_params(&mut self, params: &LayerParams) {
         let mode_changed = params.voice.binaural != self.params.voice.binaural
+            || params.voice.double != self.params.voice.double
             || is_mono(params.voice.mode) != is_mono(self.params.voice.mode);
         self.params = *params;
         self.smoother.aim(params);
@@ -207,7 +208,8 @@ impl SynthLayer {
             v.silence();
         }
         self.ladders = Default::default();
-        self.alloc.reset(self.params.voice.binaural);
+        self.alloc
+            .reset(self.params.voice.binaural, self.params.voice.double);
         self.expression = [Expression::default(); VOICES];
         self.pedal = false;
     }
@@ -401,7 +403,7 @@ impl SynthLayer {
     }
 
     fn play_mono(&mut self, id: NoteId, velocity: f32, restart: bool) {
-        let units = self.alloc.unit_count();
+        let units = self.alloc.stack_size();
         let (count, intervals) = if self.params.voice.mode == VoiceMode::Unison {
             unison_layout(self.params.voice.unison, units)
         } else {
@@ -776,15 +778,43 @@ mod tests {
     #[test]
     fn polyphony_matches_the_mode() {
         let mut p = LayerParams::default();
-        for binaural in [true, false] {
+        for (binaural, double, notes) in [
+            (true, false, 6),
+            (false, false, 12),
+            (true, true, 12),
+            (false, true, 24),
+        ] {
             p.voice.binaural = binaural;
+            p.voice.double = double;
             let mut s = SynthLayer::new(48_000.0, 1);
             s.set_params(&p);
-            for n in 0..20 {
+            for n in 0..30 {
                 s.note_on(NoteId::new(0, 40 + n), 1.0);
             }
-            assert_eq!(s.active_voices(), 12);
-            assert_eq!(s.alloc.unit_count(), if binaural { 6 } else { 12 });
+            assert_eq!(s.alloc.unit_count(), notes);
+            assert_eq!(s.active_voices(), if double { 24 } else { 12 });
+            let (l, _) = run(&mut s, 4_800);
+            assert!(l.iter().all(|x| x.is_finite()));
+            assert_eq!(s.lights().voices.count_ones() as usize, s.active_voices());
+        }
+    }
+
+    #[test]
+    fn extra_voices_change_nothing_until_they_are_needed() {
+        for mode in [VoiceMode::Poly1, VoiceMode::Unison] {
+            let render = |double: bool| {
+                let mut p = LayerParams::default();
+                p.voice.mode = mode;
+                p.voice.double = double;
+                let mut s = SynthLayer::new(48_000.0, 1);
+                s.set_params(&p);
+                s.snap_params();
+                for n in 0..6 {
+                    s.note_on(NoteId::new(0, 48 + 4 * n), 0.8);
+                }
+                run(&mut s, 9_600)
+            };
+            assert_eq!(render(false), render(true), "{mode:?}");
         }
     }
 

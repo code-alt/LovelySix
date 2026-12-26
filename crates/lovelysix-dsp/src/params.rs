@@ -194,6 +194,8 @@ pub struct VoiceParams {
     pub mode: VoiceMode,
     pub unison: UnisonShape,
     pub binaural: bool,
+    /// Twelve binaural notes instead of six, or twenty-four mono ones instead of twelve.
+    pub double: bool,
     /// Component tolerance and slow drift, `0..=1`.
     pub drift: f32,
     /// Seconds per octave.
@@ -340,6 +342,7 @@ impl Default for LayerParams {
                 mode: VoiceMode::Poly1,
                 unison: UnisonShape::Three,
                 binaural: true,
+                double: false,
                 drift: 0.3,
                 glide: 0.0,
             },

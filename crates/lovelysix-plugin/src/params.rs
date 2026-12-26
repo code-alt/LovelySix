@@ -176,6 +176,8 @@ pub struct VoiceGroup {
     pub unison: EnumParam<Unison>,
     #[id = "binaural"]
     pub binaural: BoolParam,
+    #[id = "voice_count"]
+    pub double: BoolParam,
     #[id = "drift"]
     pub drift: FloatParam,
     #[id = "glide"]
@@ -539,6 +541,13 @@ impl Default for SynthParams {
                 mode: EnumParam::new("Voice Mode", VoiceMode::Poly1),
                 unison: EnumParam::new("Unison", Unison::Three),
                 binaural: toggle("Binaural", init.voice.binaural),
+                double: BoolParam::new("Voice Count", init.voice.double)
+                    .with_value_to_string(Arc::new(|on| if on { "12" } else { "6" }.to_string()))
+                    .with_string_to_value(Arc::new(|text| match text.trim() {
+                        "12" => Some(true),
+                        "6" => Some(false),
+                        _ => None,
+                    })),
                 drift: fader("Drift", init.voice.drift),
                 glide: time("Glide", 0.0, 0.0, 5.0),
                 bend_range: IntParam::new(
@@ -836,6 +845,7 @@ impl SynthParams {
                 mode: v.pick(&voice.mode).into(),
                 unison: v.pick(&voice.unison).into(),
                 binaural: v.on(&voice.binaural),
+                double: v.on(&voice.double),
                 drift: v.float(&voice.drift),
                 glide: v.float(&voice.glide),
             },

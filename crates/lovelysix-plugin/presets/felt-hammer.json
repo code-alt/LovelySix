@@ -1,0 +1,41 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Felt Hammer",
+  "category": "Keys",
+  "author": "LovelySix",
+  "notes": "A muffled upright: a dull knock, then a warm tail. Harder playing lifts the felt.",
+  "params": {
+    "dds1_wave": "TRI",
+    "dds2_range": "8'",
+    "dds2_tune": 0.03,
+    "dds2_wave": "PULSE",
+    "dds2_width": 0.24,
+    "delay_feedback": 0.3,
+    "delay_level": 0.12,
+    "delay_time": 0.55,
+    "drift": 0.45,
+    "env1_attack": 0.001,
+    "env1_decay": 0.45,
+    "env1_key": "FULL",
+    "env1_release": 0.3,
+    "env1_sustain": 0.12,
+    "env2_attack": 0.002,
+    "env2_decay": 2.8,
+    "env2_release": 0.3,
+    "env2_sustain": 0,
+    "lfo1_phase": 0.3,
+    "lfo2_pitch": 0,
+    "mix": 0.35,
+    "vca_dyn": "FULL",
+    "vca_level": 1,
+    "vcf_cutoff": 480,
+    "vcf_env": 0.22,
+    "vcf_key": "HALF",
+    "vcf_res": 0.05
+  },
+  "matrix": [
+    { "from": "VEL", "to": "FREQ", "amount": 0.3 },
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.35 }
+  ]
+}

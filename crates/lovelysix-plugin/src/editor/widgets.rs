@@ -296,6 +296,18 @@ impl Kit<'_> {
 
     /// A square push button with a lamp, for on/off settings.
     pub fn toggle(&mut self, param: &BoolParam, rect: Rect, name: &str, color: Color32) {
+        self.toggle_reading(param, rect, name, color, None);
+    }
+
+    /// The same with another text in the readout.
+    pub fn toggle_reading(
+        &mut self,
+        param: &BoolParam,
+        rect: Rect,
+        name: &str,
+        color: Color32,
+        text: Option<String>,
+    ) {
         let on = param.unmodulated_plain_value();
         let id = Id::new(("param", param.name()));
         let response = self.ui.interact(rect, id, Sense::click());
@@ -303,7 +315,7 @@ impl Kit<'_> {
             self.set(param, if on { 0.0 } else { 1.0 });
         }
         if response.hovered() {
-            self.show(param, None);
+            self.show(param, text);
         }
         button(self.ui.painter(), rect, name, color, on, response.hovered());
     }

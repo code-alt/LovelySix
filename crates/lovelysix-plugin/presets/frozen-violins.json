@@ -1,0 +1,40 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Frozen Violins",
+  "category": "Strings",
+  "author": "LovelySix",
+  "notes": "High bows trembling at different moments in each ear. The wheel makes them shake faster.",
+  "params": {
+    "chorus": "II",
+    "dds1_range": 1,
+    "dds1_wave": "SAW",
+    "dds2_range": "8'",
+    "dds2_tune": 0.06,
+    "dds2_wave": "SAW",
+    "delay_feedback": 0.5,
+    "delay_level": 0.26,
+    "delay_time": 0.8,
+    "drift": 0.7,
+    "env2_attack": 0.5,
+    "env2_release": 1.6,
+    "env2_sustain": 0.9,
+    "hpf_cutoff": 420,
+    "hpf_mode": "MANUAL",
+    "lfo1_phase": 0.3,
+    "lfo1_rate": 0.72,
+    "lfo1_wave": "TRI",
+    "lfo2_pitch": 0,
+    "mix": 0.4,
+    "vca_level": 1,
+    "vca_lfo1": 0.55,
+    "vcf_cutoff": 3600,
+    "vcf_key": "HALF",
+    "vcf_res": 0.06
+  },
+  "matrix": [
+    { "from": "WHEEL", "to": "RATE", "amount": 0.25 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "LFO 1", "to": "PAN", "amount": 0.15 }
+  ]
+}

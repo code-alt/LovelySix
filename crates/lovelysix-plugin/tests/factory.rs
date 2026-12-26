@@ -1,6 +1,6 @@
 //! Plays every factory preset through the engine and checks that it is usable.
 
-use lovelysix_dsp::seq::{Pattern, Transport};
+use lovelysix_dsp::seq::{Pattern, SeqMode, Transport};
 use lovelysix_dsp::{NoteId, SynthLayer};
 use lovelysix_plugin::params::{Preview, SynthParams};
 use lovelysix_plugin::preset;
@@ -43,7 +43,8 @@ fn every_factory_preset_plays_at_a_sensible_level() {
         layer.set_params(&engine);
         layer.snap_params();
 
-        let notes = if preset.name == "Rubber Circuit" {
+        // A stored sequence needs a single key.
+        let notes = if engine.seq.on && engine.seq.mode == SeqMode::Sequence {
             &[60][..]
         } else {
             phrase(&preset.category)

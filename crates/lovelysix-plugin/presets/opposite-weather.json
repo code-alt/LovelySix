@@ -1,0 +1,42 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Opposite Weather",
+  "category": "Pad",
+  "author": "LovelySix",
+  "notes": "Pulse width and filter drift half a cycle apart, so one ear brightens while the other darkens.",
+  "params": {
+    "dds1_wave": "SAW",
+    "dds2_range": "8'",
+    "dds2_tune": -0.05,
+    "dds2_wave": "PULSE",
+    "dds2_width": 0.5,
+    "delay_feedback": 0.38,
+    "delay_level": 0.16,
+    "delay_time": 0.66,
+    "drift": 0.45,
+    "env1_attack": 0.9,
+    "env1_decay": 3,
+    "env1_release": 2,
+    "env1_sustain": 0.6,
+    "env2_attack": 0.45,
+    "env2_release": 1.8,
+    "env2_sustain": 0.85,
+    "lfo1_phase": 0.5,
+    "lfo1_rate": 0.34,
+    "lfo1_wave": "TRI",
+    "lfo2_pitch": 0,
+    "mix": 0.6,
+    "mod_pwm": 0.8,
+    "vca_level": 0.75,
+    "vcf_cutoff": 1250,
+    "vcf_env": 0.1,
+    "vcf_key": "HALF",
+    "vcf_lfo1": 0.5,
+    "vcf_res": 0.28
+  },
+  "matrix": [
+    { "from": "WHEEL", "to": "RATE", "amount": 0.4 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.35 }
+  ]
+}

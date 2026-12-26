@@ -1,0 +1,41 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Reed Cabinet",
+  "category": "Organ",
+  "author": "LovelySix",
+  "notes": "A pumped harmonium: two reeds slightly apart, and air in the bellows. Touch adds pressure.",
+  "params": {
+    "dds1_morph": 1,
+    "dds1_wave": "WAVE",
+    "dds2_range": "8'",
+    "dds2_tune": 0.1,
+    "dds2_wave": "PULSE",
+    "dds2_width": 0.2,
+    "delay_feedback": 0.18,
+    "delay_level": 0.08,
+    "delay_time": 0.4,
+    "drift": 0.6,
+    "env2_attack": 0.06,
+    "env2_release": 0.14,
+    "env2_sustain": 1,
+    "hpf_cutoff": 120,
+    "hpf_mode": "MANUAL",
+    "lfo1_phase": 0.3,
+    "lfo1_rate": 0.36,
+    "lfo1_wave": "SINE",
+    "lfo2_pitch": 0.14,
+    "lfo2_rate": 4.6,
+    "mix": 0.45,
+    "vca_dyn": "OFF",
+    "vca_level": 0.8,
+    "vca_lfo1": 0.18,
+    "vcf_cutoff": 2300,
+    "vcf_key": "HALF",
+    "vcf_res": 0.1
+  },
+  "matrix": [
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.35 },
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.3 }
+  ]
+}

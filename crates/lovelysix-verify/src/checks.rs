@@ -70,6 +70,7 @@ pub fn random_patch(rng: &mut Rng) -> LayerParams {
         ],
     );
     p.voice.binaural = pick(rng, &[true, false]);
+    p.voice.double = pick(rng, &[true, false]);
     p.lfo1.phase = rng.unipolar();
     p.voice.drift = rng.unipolar();
     p.voice.glide = pick(rng, &[0.0, 0.0, 0.1, 2.0]);
@@ -578,10 +579,12 @@ fn real_time_safety() -> Vec<Outcome> {
     )]
 }
 
-/// How many times faster than real time all twelve voices run. Informational: it depends on the PC.
+/// How many times faster than real time every voice runs. Informational: it depends on the PC.
 pub fn speed() -> Vec<(String, f64, f32)> {
-    BOTH.iter()
-        .map(|os| {
+    [false, true]
+        .iter()
+        .flat_map(|double| BOTH.iter().map(move |os| (*double, os)))
+        .map(|(double, os)| {
             let mut p = LayerParams::default();
             p.dds1.super_mode = SuperMode::Full;
             p.vcf.drive = Drive::Two;
@@ -592,8 +595,10 @@ pub fn speed() -> Vec<(String, f64, f32)> {
             p.lfo1.rate = 0.5;
             p.fx.chorus = ChorusMode::Both;
             p.fx.delay_level = 0.3;
+            p.voice.double = double;
+            let notes = if double { 12 } else { 6 };
             let mut s = layer(&p, *os);
-            for n in 0..6 {
+            for n in 0..notes {
                 s.note_on(NoteId::new(0, 48 + 3 * n), 1.0);
             }
             let mut x = Stereo::silence((RATE * 5.0) as usize);
@@ -601,7 +606,9 @@ pub fn speed() -> Vec<(String, f64, f32)> {
             s.process(&mut x.left, &mut x.right, &Transport::default());
             let seconds = start.elapsed().as_secs_f64();
             (
-                format!("{os:?}, 12 voices, Super Wave, LFO 1 on pitch and cutoff, chorus, delay"),
+                format!(
+                    "{os:?}, {notes} x 2 voices, Super Wave, LFO 1 on pitch and cutoff, chorus, delay"
+                ),
                 5.0 / seconds,
                 peak(&x.left),
             )

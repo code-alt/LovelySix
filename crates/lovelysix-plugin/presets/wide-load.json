@@ -1,0 +1,42 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Wide Load",
+  "category": "Bass",
+  "author": "LovelySix",
+  "notes": "Slow beating saws, different in each ear, over a steady low end.",
+  "params": {
+    "dds1_detune": 0.35,
+    "dds1_range": -1,
+    "dds1_super": "HALF",
+    "dds1_wave": "SAW",
+    "dds2_range": "16'",
+    "dds2_tune": 0.12,
+    "dds2_wave": "SQUARE",
+    "drift": 0.4,
+    "env1_attack": 0.004,
+    "env1_decay": 0.6,
+    "env1_sustain": 0.4,
+    "env2_attack": 0.004,
+    "env2_release": 0.16,
+    "env2_sustain": 0.9,
+    "glide": 0.03,
+    "lfo1_phase": 0.5,
+    "lfo1_rate": 0.3,
+    "lfo1_wave": "SINE",
+    "lfo2_pitch": 0,
+    "mix": 0.35,
+    "vca_level": 0.8,
+    "vcf_cutoff": 620,
+    "vcf_drive": "1",
+    "vcf_env": 0.1,
+    "vcf_key": "HALF",
+    "vcf_lfo1": 0.34,
+    "vcf_res": 0.18,
+    "voice_mode": "LEGATO"
+  },
+  "matrix": [
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
+    { "from": "LFO 1", "to": "DETUNE", "amount": 0.1 }
+  ]
+}

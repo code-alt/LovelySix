@@ -1,0 +1,40 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Harbor Brass",
+  "category": "Brass",
+  "author": "LovelySix",
+  "notes": "The filter opens a moment after the note, more so when played hard.",
+  "params": {
+    "dds1_wave": "SAW",
+    "dds2_range": "8'",
+    "dds2_tune": 0.09,
+    "dds2_wave": "SAW",
+    "delay_feedback": 0.2,
+    "delay_level": 0.1,
+    "delay_time": 0.4,
+    "drift": 0.4,
+    "env1_attack": 0.075,
+    "env1_decay": 0.9,
+    "env1_release": 0.25,
+    "env1_sustain": 0.55,
+    "env2_attack": 0.02,
+    "env2_decay": 1,
+    "env2_release": 0.22,
+    "env2_sustain": 0.85,
+    "lfo2_pitch": 0.24,
+    "lfo2_rate": 5.2,
+    "mix": 0.45,
+    "vca_dyn": "FULL",
+    "vca_level": 0.8,
+    "vcf_cutoff": 420,
+    "vcf_drive": "1",
+    "vcf_env": 0.36,
+    "vcf_key": "HALF",
+    "vcf_res": 0.14
+  },
+  "matrix": [
+    { "from": "VEL", "to": "FREQ", "amount": 0.35 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.35 }
+  ]
+}

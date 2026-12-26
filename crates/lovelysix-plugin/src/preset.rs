@@ -1,7 +1,8 @@
-//! JSON presets: 16 built in, plus whatever is in the user's preset folder.
+//! JSON presets: 48 built in, plus whatever is in the user's preset folder.
 //!
-//! A preset lists only parameters; anything it leaves out loads at its default. Master volume, MPE
-//! and oversampling describe the setup rather than the sound, so presets never touch them.
+//! A preset lists only parameters; anything it leaves out loads at its default. Master volume, MPE,
+//! oversampling and the voice count describe the setup rather than the sound, so presets never touch
+//! them.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -15,7 +16,7 @@ use crate::params::SynthParams;
 use crate::sequence::SequenceData;
 
 const FORMAT: &str = "lovelysix-preset";
-const SETUP: [&str; 3] = ["volume", "mpe", "quality"];
+const SETUP: [&str; 4] = ["volume", "mpe", "quality", "voice_count"];
 
 /// One modulation matrix amount, by the names printed on the panel.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -211,24 +212,60 @@ impl Preset {
     }
 }
 
-/// The built-in presets, in panel order.
-pub const FACTORY: [&str; 16] = [
-    include_str!("../presets/01-wide-open-sky.json"),
-    include_str!("../presets/02-glass-tide.json"),
-    include_str!("../presets/03-slow-lantern.json"),
-    include_str!("../presets/04-two-rooms.json"),
-    include_str!("../presets/05-choir-of-sixes.json"),
-    include_str!("../presets/06-super-lead.json"),
-    include_str!("../presets/07-torn-sync.json"),
-    include_str!("../presets/08-legato-ribbon.json"),
-    include_str!("../presets/09-ring-foundry.json"),
-    include_str!("../presets/10-tuned-static.json"),
-    include_str!("../presets/11-linear-bells.json"),
-    include_str!("../presets/12-round-bass.json"),
-    include_str!("../presets/13-rubber-circuit.json"),
-    include_str!("../presets/14-ensemble-strings.json"),
-    include_str!("../presets/15-clockwork-garden.json"),
-    include_str!("../presets/16-breathing-machine.json"),
+macro_rules! presets {
+    ($($file:literal)+) => { [$(include_str!(concat!("../presets/", $file, ".json"))),+] };
+}
+
+/// The built-in presets, in panel order: one category after another.
+pub const FACTORY: [&str; 48] = presets![
+    "wide-open-sky"
+    "glass-tide"
+    "slow-lantern"
+    "two-rooms"
+    "choir-of-sixes"
+    "northern-lamp"
+    "paper-lungs"
+    "cathedral-fog"
+    "opposite-weather"
+    "ensemble-strings"
+    "late-quartet"
+    "frozen-violins"
+    "harbor-brass"
+    "copper-parade"
+    "linear-bells"
+    "velvet-tines"
+    "felt-hammer"
+    "music-box-moon"
+    "drawbar-chapel"
+    "reed-cabinet"
+    "copper-strings"
+    "rain-on-glass"
+    "nylon-ghost"
+    "super-lead"
+    "torn-sync"
+    "legato-ribbon"
+    "paper-kite"
+    "stacked-fifths"
+    "hollow-blade"
+    "round-bass"
+    "deep-floor"
+    "growl-cellar"
+    "wide-load"
+    "pulse-runner"
+    "ring-foundry"
+    "tuned-static"
+    "iron-lotus"
+    "rising-motor"
+    "rubber-circuit"
+    "clockwork-garden"
+    "night-bus"
+    "polar-arp"
+    "slow-signal"
+    "loose-gears"
+    "breathing-machine"
+    "far-machinery"
+    "radio-snow"
+    "undertow"
 ];
 
 pub fn factory() -> Vec<Preset> {
@@ -238,8 +275,12 @@ pub fn factory() -> Vec<Preset> {
         .collect()
 }
 
-/// Where the user's own presets live: `Documents/LovelySix/Presets`.
+/// Where the user's own presets live: `Documents/LovelySix/Presets`, unless the environment variable
+/// `LOVELYSIX_PRESETS` names another folder.
 pub fn user_folder() -> Option<PathBuf> {
+    if let Some(folder) = std::env::var_os("LOVELYSIX_PRESETS").filter(|f| !f.is_empty()) {
+        return Some(folder.into());
+    }
     Some(dirs::document_dir()?.join("LovelySix").join("Presets"))
 }
 

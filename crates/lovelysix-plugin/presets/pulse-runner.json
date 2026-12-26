@@ -1,0 +1,40 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Pulse Runner",
+  "category": "Bass",
+  "author": "LovelySix",
+  "notes": "Tight and woody, for fast lines. Accents snap.",
+  "params": {
+    "binaural": false,
+    "dds1_range": -1,
+    "dds1_wave": "SQUARE",
+    "dds2_range": "8'",
+    "dds2_wave": "PULSE",
+    "dds2_width": 0.28,
+    "drift": 0.15,
+    "env1_attack": 0.001,
+    "env1_decay": 0.14,
+    "env1_release": 0.08,
+    "env1_sustain": 0,
+    "env2_attack": 0.001,
+    "env2_decay": 0.6,
+    "env2_release": 0.06,
+    "env2_sustain": 0.55,
+    "lfo2_pitch": 0,
+    "mix": 0.35,
+    "vca_dyn": "FULL",
+    "vca_level": 1,
+    "vcf_cutoff": 260,
+    "vcf_drive": "1",
+    "vcf_env": 0.4,
+    "vcf_key": "HALF",
+    "vcf_res": 0.34,
+    "voice_mode": "SOLO"
+  },
+  "matrix": [
+    { "from": "VEL", "to": "FREQ", "amount": 0.3 },
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
+    { "from": "ENV 1", "to": "PW", "amount": 0.3 }
+  ]
+}

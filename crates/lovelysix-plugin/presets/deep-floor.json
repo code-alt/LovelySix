@@ -1,0 +1,35 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Deep Floor",
+  "category": "Bass",
+  "author": "LovelySix",
+  "notes": "A round sub with just enough edge to be heard on small speakers.",
+  "params": {
+    "binaural": false,
+    "dds1_range": -1,
+    "dds1_wave": "SINE",
+    "dds2_range": "16'",
+    "dds2_wave": "TRI",
+    "drift": 0.1,
+    "env1_attack": 0.001,
+    "env1_decay": 0.12,
+    "env1_sustain": 0,
+    "env2_attack": 0.004,
+    "env2_decay": 1,
+    "env2_release": 0.1,
+    "env2_sustain": 0.9,
+    "glide": 0.03,
+    "lfo2_pitch": 0,
+    "mix": 0.35,
+    "vca_level": 0.9,
+    "vcf_cutoff": 700,
+    "vcf_drive": "2",
+    "vcf_env": 0.14,
+    "vcf_key": "HALF",
+    "voice_mode": "LEGATO"
+  },
+  "matrix": [
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 }
+  ]
+}

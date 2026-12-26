@@ -1,0 +1,42 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Stacked Fifths",
+  "category": "Lead",
+  "author": "LovelySix",
+  "notes": "The whole stack on one key: root, octave and fifth. Play single notes and stand back.",
+  "params": {
+    "chorus": "I",
+    "dds1_wave": "SAW",
+    "dds2_range": "8'",
+    "dds2_tune": 0.08,
+    "dds2_wave": "SQUARE",
+    "delay_feedback": 0.36,
+    "delay_level": 0.2,
+    "delay_time": 0.58,
+    "drift": 0.6,
+    "env1_attack": 0.004,
+    "env1_decay": 0.7,
+    "env1_sustain": 0.35,
+    "env2_attack": 0.004,
+    "env2_release": 0.25,
+    "env2_sustain": 0.9,
+    "glide": 0.04,
+    "lfo1_phase": 0.3,
+    "lfo2_pitch": 0.26,
+    "lfo2_rate": 5.5,
+    "mix": 0.35,
+    "unison": "5TH",
+    "vca_level": 0.75,
+    "vcf_cutoff": 2400,
+    "vcf_drive": "1",
+    "vcf_env": 0.18,
+    "vcf_key": "HALF",
+    "vcf_res": 0.16,
+    "voice_mode": "UNISON"
+  },
+  "matrix": [
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.2 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 }
+  ]
+}

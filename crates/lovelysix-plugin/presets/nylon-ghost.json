@@ -1,0 +1,43 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Nylon Ghost",
+  "category": "Pluck",
+  "author": "LovelySix",
+  "notes": "Soft fingers on a hollow body. A short burst of FM makes the attack.",
+  "params": {
+    "dds1_wave": "TRI",
+    "dds2_range": "4'",
+    "dds2_tune": 7.02,
+    "dds2_wave": "SINE",
+    "delay_feedback": 0.36,
+    "delay_level": 0.2,
+    "delay_time": 0.56,
+    "drift": 0.4,
+    "env1_attack": 0.001,
+    "env1_decay": 0.12,
+    "env1_sustain": 0,
+    "env2_attack": 0.002,
+    "env2_decay": 2.6,
+    "env2_release": 0.35,
+    "env2_sustain": 0,
+    "lfo1_phase": 0.3,
+    "lfo2_pitch": 0.14,
+    "lfo2_rate": 5,
+    "mix": 0,
+    "mod_cross": 0,
+    "mod_linear": true,
+    "vca_dyn": "FULL",
+    "vca_level": 1,
+    "vcf_cutoff": 1900,
+    "vcf_drive": "1",
+    "vcf_env": 0.14,
+    "vcf_key": "HALF",
+    "vcf_res": 0.12
+  },
+  "matrix": [
+    { "from": "ENV 1", "to": "X-MOD", "amount": 0.4 },
+    { "from": "VEL", "to": "X-MOD", "amount": 0.15 },
+    { "from": "VEL", "to": "FREQ", "amount": 0.2 }
+  ]
+}

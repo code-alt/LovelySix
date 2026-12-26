@@ -1,6 +1,6 @@
 # LovelySix
 
-A twelve-voice binaural hybrid synthesizer for Windows, as a CLAP plugin, a VST3 plugin and a
+A binaural hybrid synthesizer for Windows, as a CLAP plugin, a VST3 plugin and a
 standalone app. It recreates the architecture and behaviour of the UDO Super 6 in original code:
 digital oscillators and modulation, an analog-style filter and amplifier, and voices that can play in
 pairs with the left and right ear running separately.
@@ -55,7 +55,8 @@ Start `LovelySix.exe`. It plays through the default Windows output at that outpu
 listens to every MIDI input. Without a MIDI keyboard:
 
 - click the keys on the panel (lower on a key plays harder), or
-- type: `A W S E D F T G Y H U J K` are the notes from C upwards, `Z` and `X` change the octave.
+- type: `A W S E D F T G Y H U J K` are the notes from C upwards, `Z` and `X` change the octave. Caps Lock
+  has to be off.
 
 If two programs want the same MIDI port, whichever starts first usually gets it. Close LovelySix before
 opening a DAW that needs the port.
@@ -98,8 +99,9 @@ display shows its exact value.
 
 - Drag a fader up or down. Hold Shift for fine steps. The mouse wheel works too.
 - Double-click or right-click puts it back to its default.
-- `<` and `>` step through the presets, and a click on the preset name opens the list. SAVE keeps your own
-  in `Documents\LovelySix\Presets`, as readable JSON files you can share.
+- `<` and `>` step through the presets, and a click on the preset name opens the list. SAVE asks for a name
+  and keeps your own in `Documents\LovelySix\Presets`, as readable JSON files you can share. Set the
+  environment variable `LOVELYSIX_PRESETS` to use another folder.
 - Drag a sequencer step up or down for its note, right-click to empty it. RECORD fills steps from the
   keyboard, and LAST ends the pattern at the selected step.
 - In the modulation matrix every cell is an amount: drag up for positive, down for negative.
@@ -107,6 +109,14 @@ display shows its exact value.
 **BINAURAL** is the heart of it. Off, there are twelve mono voices, spread between the ears by the
 WIDTH fader. On, there are six voices made of a left and a right half, each with its own oscillators, filter
 and amplifier. LR PH then sets how far LFO 1 runs apart in the two ears. Use headphones.
+
+**12 VOICES** doubles the count when six notes are not enough: twelve voices in stereo, or 24 in mono, where
+the button reads 24 VOICES. Six is the default. Presets leave this setting alone; a DAW saves it with the
+project, and the app starts at six.
+
+Twice the voices take about twice the processor time, but only while they sound. On a Ryzen 9 5900XT the
+heaviest kind of patch with all twelve held uses about half a core at 4X oversampling and a whole core at
+8X, which is too much to play live. Stay at 4X with twelve voices unless the patch is light.
 
 **LFO 1** goes from one cycle in twenty seconds to 20 kHz. RANGE set to TRACK makes it follow the
 keyboard, for FM that stays in tune.
@@ -122,24 +132,56 @@ keyboard, for FM that stays in tune.
 
 ## Factory presets
 
-| | Preset | Shows |
-| --- | --- | --- |
-| 1 | Wide Open Sky | Super Wave pad, filters sweeping in opposite directions per ear |
-| 2 | Glass Tide | two copies of a turning wavetable, one per ear |
-| 3 | Slow Lantern | binaural pulse-width breathing |
-| 4 | Two Rooms | tremolo handed from ear to ear |
-| 5 | Choir of Sixes | resonance with late vibrato |
-| 6 | Super Lead | the full Super Wave, seven saws per ear |
-| 7 | Torn Sync | hard sync swept by ENV 1 |
-| 8 | Legato Ribbon | gliding mono lead |
-| 9 | Ring Foundry | LFO 1 at audio rate on pitch |
-| 10 | Tuned Static | LFO 1 at audio rate on the singing filter |
-| 11 | Linear Bells | linear FM from DDS 2 |
-| 12 | Round Bass | sub-oscillator, mono in both ears |
-| 13 | Rubber Circuit | the sequencer with accents and slides; hold one key |
-| 14 | Ensemble Strings | twelve mono voices and both choruses |
-| 15 | Clockwork Garden | arpeggio into the synced delay |
-| 16 | Breathing Machine | looping ENV 1 and sample and hold |
+| | Preset | Kind | Shows |
+| --- | --- | --- | --- |
+| 1 | Wide Open Sky | Pad | Super Wave pad, filters sweeping in opposite directions per ear |
+| 2 | Glass Tide | Pad | two copies of a turning wavetable, one per ear |
+| 3 | Slow Lantern | Pad | binaural pulse-width breathing |
+| 4 | Two Rooms | Pad | tremolo handed from ear to ear |
+| 5 | Choir of Sixes | Pad | resonance with late vibrato |
+| 6 | Northern Lamp | Pad | a Super Wave stack whose spread is modulated |
+| 7 | Paper Lungs | Pad | looping ENV 1 as breath |
+| 8 | Cathedral Fog | Pad | vowel waves in a long echo |
+| 9 | Opposite Weather | Pad | pulse width and filter half a cycle apart per ear |
+| 10 | Ensemble Strings | Strings | twelve mono voices and both choruses |
+| 11 | Late Quartet | Strings | velocity, touch and late vibrato |
+| 12 | Frozen Violins | Strings | tremolo out of step between the ears |
+| 13 | Harbor Brass | Brass | velocity opening the filter |
+| 14 | Copper Parade | Brass | a wide stack for short chords |
+| 15 | Linear Bells | Keys | linear FM from DDS 2 |
+| 16 | Velvet Tines | Keys | electric piano from linear FM |
+| 17 | Felt Hammer | Keys | ENV 1 following the keyboard |
+| 18 | Music Box Moon | Keys | notes placed from left to right by pitch |
+| 19 | Drawbar Chapel | Organ | a rotor on the wheel |
+| 20 | Reed Cabinet | Organ | wave slot 2 with a narrow pulse |
+| 21 | Copper Strings | Pluck | filter pluck with full key tracking |
+| 22 | Rain on Glass | Pluck | a random wave and side for every note |
+| 23 | Nylon Ghost | Pluck | a short burst of FM as the attack |
+| 24 | Super Lead | Lead | the full Super Wave, seven saws per ear |
+| 25 | Torn Sync | Lead | hard sync swept by ENV 1 |
+| 26 | Legato Ribbon | Lead | gliding mono lead |
+| 27 | Paper Kite | Lead | delayed vibrato on a near-sine |
+| 28 | Stacked Fifths | Lead | unison with octave and fifth |
+| 29 | Hollow Blade | Lead | touch moving through the wave slots |
+| 30 | Round Bass | Bass | sub-oscillator, mono in both ears |
+| 31 | Deep Floor | Bass | a sine through the second drive stage |
+| 32 | Growl Cellar | Bass | DDS 2 on the filter at audio rate |
+| 33 | Wide Load | Bass | beating saws over a steady low end |
+| 34 | Pulse Runner | Bass | ENV 1 on the pulse width |
+| 35 | Ring Foundry | FM | LFO 1 at audio rate on pitch |
+| 36 | Tuned Static | FM | LFO 1 at audio rate on the singing filter |
+| 37 | Iron Lotus | FM | LFO 1 as a ring modulator in tune with the keys |
+| 38 | Rising Motor | FM | LFO 1 climbing from wobble to audio rate |
+| 39 | Rubber Circuit | Sequence | the sequencer with accents and slides; hold one key |
+| 40 | Clockwork Garden | Sequence | arpeggio into the synced delay |
+| 41 | Night Bus | Sequence | a 16-step line; hold one key |
+| 42 | Polar Arp | Sequence | three octaves with swing |
+| 43 | Slow Signal | Sequence | two-note steps; hold one key |
+| 44 | Loose Gears | Sequence | random arpeggio, random filter |
+| 45 | Breathing Machine | Texture | looping ENV 1 and sample and hold |
+| 46 | Far Machinery | Texture | cross modulation two octaves down |
+| 47 | Radio Snow | Texture | filtered noise drifting past |
+| 48 | Undertow | Texture | ENV 1 looping at a different speed per key |
 
 ## What differs from the hardware
 
@@ -172,9 +214,11 @@ cargo test --release                             # unit tests, presets, every co
 cargo run --release -p lovelysix-verify -- check  # spectra, tuning, timing, stability, real-time safety
 cargo run --release -p lovelysix-verify -- render renders   # WAV files to listen to
 cargo run --release -p lovelysix-verify -- speed  # processor load
+cargo test --release -p lovelysix-plugin --test typing -- --ignored   # types into a real window
 ```
 
-The panel tests also save pictures of the panel in `target\panel`.
+The panel tests also save pictures of the panel in `target\panel`. The typing test opens the panel in a
+host window that keeps every key for itself, so it needs a desktop and OpenGL.
 
 ### Validators
 

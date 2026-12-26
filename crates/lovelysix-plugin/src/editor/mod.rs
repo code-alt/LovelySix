@@ -15,6 +15,7 @@ use nih_plug_egui::egui::{
 };
 use nih_plug_egui::{create_egui_editor, EguiState};
 
+use crate::keyboard::{Keyboard, Tracked};
 use crate::params::{hertz_text, seconds_text, LfoRange, Super, SynthParams, Wave1};
 use crate::preset::{self, Preset};
 use crate::shared::Shared;
@@ -60,7 +61,11 @@ enum Overlay {
     #[default]
     None,
     Browse,
-    Save(String),
+    Save {
+        name: String,
+        /// Already on screen, so the name is no longer selected as a whole.
+        shown: bool,
+    },
 }
 
 /// Interface state that is not part of the sound.
@@ -76,6 +81,9 @@ pub struct Panel {
     /// Lowest octave of the computer keyboard.
     octave: i32,
     typed: [Option<u8>; KEYS.len()],
+    keyboard: Keyboard,
+    /// Rows the user's presets are scrolled by.
+    scroll: usize,
     clicked: Option<u8>,
     pitch: f32,
     wheel: f32,
@@ -95,6 +103,8 @@ impl Panel {
             message: None,
             octave: 4,
             typed: [None; KEYS.len()],
+            keyboard: Keyboard::default(),
+            scroll: 0,
             clicked: None,
             pitch: 0.0,
             wheel: 0.0,
@@ -153,7 +163,15 @@ impl Panel {
         self.message = Some((text, now + 5.0));
     }
 
-    /// A name no preset has yet, so that saving works even where the host keeps the keyboard.
+    /// Opens the box that asks for a name.
+    pub fn begin_save(&mut self) {
+        self.overlay = Overlay::Save {
+            name: self.fresh_name(),
+            shown: false,
+        };
+    }
+
+    /// A suggestion: the loaded preset if it is one of the user's, otherwise an unused name.
     fn fresh_name(&self) -> String {
         let current = self.preset_name();
         if self.user.iter().any(|p| p.name == current) {
@@ -168,12 +186,15 @@ impl Panel {
 
 /// Creates the editor for a host window.
 pub fn create(params: Arc<SynthParams>, shared: Arc<Shared>) -> Option<Box<dyn Editor>> {
-    create_egui_editor(
-        EguiState::from_size(WIDTH, HEIGHT),
-        Panel::new(params, shared),
-        |_, _| {},
-        draw,
-    )
+    open(Panel::new(params, shared))
+}
+
+/// The same for a panel that has been set up already.
+pub fn open(panel: Panel) -> Option<Box<dyn Editor>> {
+    let window = panel.keyboard.window.clone();
+    let state = EguiState::from_size(WIDTH, HEIGHT);
+    let inner = create_egui_editor(state, panel, |_, _| {}, draw)?;
+    Some(Box::new(Tracked { inner, window }))
 }
 
 /// Draws one frame and handles its input.
@@ -220,9 +241,9 @@ pub fn draw(ctx: &egui::Context, setter: &ParamSetter, panel: &mut Panel) {
             match std::mem::take(&mut panel.overlay) {
                 Overlay::None => {}
                 Overlay::Browse => browser(ui, setter, panel),
-                Overlay::Save(name) => save_box(ui, panel, name),
+                Overlay::Save { name, shown } => save_box(ui, panel, name, shown),
             }
-            computer_keys(ui, setter, panel);
+            keyboard_input(ui, setter, panel);
         });
 }
 
@@ -448,19 +469,26 @@ fn voice(kit: &mut Kit, p: &SynthParams, r: Rect) {
     let h = kit.switch(&q.mode, a.min, 60.0, "MODE", IRIS);
     kit.switch(&q.unison, a.min + vec2(0.0, h + 7.0), 60.0, "UNISON", IRIS);
     let b = c.next(76.0);
-    let button = |y: f32| Rect::from_min_size(b.min + vec2(0.0, y), vec2(70.0, 20.0));
-    kit.toggle(&q.binaural, button(2.0), "BINAURAL", IRIS);
-    kit.toggle(&q.mpe, button(28.0), "MPE", IRIS);
+    let button = |y: f32| Rect::from_min_size(b.min + vec2(0.0, y), vec2(70.0, 19.0));
+    kit.toggle(&q.binaural, button(1.0), "BINAURAL", IRIS);
+    let (name, text) = match (q.binaural.value(), q.double.value()) {
+        (true, false) => ("12 VOICES", "6 STEREO"),
+        (true, true) => ("12 VOICES", "12 STEREO"),
+        (false, false) => ("24 VOICES", "12 MONO"),
+        (false, true) => ("24 VOICES", "24 MONO"),
+    };
+    kit.toggle_reading(&q.double, button(24.0), name, IRIS, Some(text.to_string()));
+    kit.toggle(&q.mpe, button(47.0), "MPE", IRIS);
     let h = kit.switch(
         &q.bend_target,
-        b.min + vec2(0.0, 58.0),
+        b.min + vec2(0.0, 71.0),
         68.0,
         "BEND TO",
         IRIS,
     );
     kit.switch(
         &q.quality,
-        b.min + vec2(0.0, 58.0 + h + 6.0),
+        b.min + vec2(0.0, 71.0 + h + 4.0),
         68.0,
         "OVERSAMP.",
         IRIS,
@@ -1007,7 +1035,7 @@ fn header(kit: &mut Kit, p: &SynthParams, panel: &mut Panel) {
         false,
         "KEEP THIS SOUND AS YOUR OWN PRESET",
     ) {
-        panel.overlay = Overlay::Save(panel.fresh_name());
+        panel.begin_save();
     }
     if kit.push(
         button(986.0, 54.0),
@@ -1025,11 +1053,12 @@ fn header(kit: &mut Kit, p: &SynthParams, panel: &mut Panel) {
 
     // One lamp per voice, left ear above right.
     let voices = panel.shared.voices.load(Relaxed);
-    let binaural = p.voice.binaural.value();
-    let title = if binaural {
-        "6 STEREO VOICES"
-    } else {
-        "12 MONO VOICES"
+    let double = p.voice.double.value();
+    let title = match (p.voice.binaural.value(), double) {
+        (true, false) => "6 STEREO VOICES",
+        (true, true) => "12 STEREO VOICES",
+        (false, false) => "12 MONO VOICES",
+        (false, true) => "24 MONO VOICES",
     };
     label(
         &painter,
@@ -1047,13 +1076,18 @@ fn header(kit: &mut Kit, p: &SynthParams, panel: &mut Panel) {
         10.5,
         FAINT,
     );
-    for v in 0..12 {
+    let (count, step, radius) = if double {
+        (24, 10.5, 3.2)
+    } else {
+        (12, 19.0, 4.0)
+    };
+    for v in 0..count {
         let at = pos2(
-            1_082.0 + 19.0 * (v / 2) as f32,
+            1_082.0 + step * (v / 2) as f32,
             21.0 + 15.0 * (v % 2) as f32,
         );
         let on = (voices >> v & 1) as f32;
-        lamp(&painter, at, 4.0, [CORAL, IRIS][v % 2], on);
+        lamp(&painter, at, radius, [CORAL, IRIS][v % 2], on);
     }
     for (name, y) in [("L", 21.0), ("R", 36.0)] {
         label(
@@ -1171,10 +1205,13 @@ fn curtain(ui: &Ui, window: Rect) -> bool {
 
 fn browser(ui: &Ui, setter: &ParamSetter, panel: &mut Panel) {
     const ROWS: usize = 16;
-    const COLUMN: f32 = 300.0;
-    let columns = 1 + panel.user.len().max(1).div_ceil(ROWS).min(3);
+    const COLUMN: f32 = 240.0;
+    const YOURS: usize = 2 * ROWS;
+    let split = panel.factory.len();
+    let factory = split.div_ceil(ROWS);
+    let columns = factory + panel.user.len().max(1).div_ceil(ROWS).min(2);
     let size = vec2(COLUMN * columns as f32 + 24.0, 27.0 * ROWS as f32 + 84.0);
-    let window = Rect::from_min_size(pos2(274.0, 54.0), size);
+    let window = Rect::from_min_size(pos2(60.0, 54.0), size);
     let mut open = !curtain(ui, window);
     let painter = ui.painter();
     let origin = window.min + vec2(12.0, 12.0);
@@ -1187,8 +1224,23 @@ fn browser(ui: &Ui, setter: &ParamSetter, panel: &mut Panel) {
         1.2,
         AMBER,
     );
-    let second = origin + vec2(COLUMN, 0.0);
+    let second = origin + vec2(COLUMN * factory as f32, 0.0);
     spaced(painter, second, Align2::LEFT_TOP, "YOURS", 12.0, 1.2, TEAL);
+    // More than fit are reached with the wheel.
+    let hidden = panel.user.len().saturating_sub(YOURS);
+    if hidden > 0 {
+        let wheel = ui.input(|i| i.raw_scroll_delta.y);
+        let by = if wheel == 0.0 {
+            0
+        } else {
+            -(wheel.signum() as isize) * 4
+        };
+        panel.scroll = panel.scroll.saturating_add_signed(by);
+        let at = pos2(window.right() - 24.0, origin.y);
+        let text = "WHEEL FOR MORE";
+        label(painter, at, Align2::RIGHT_TOP, text, 10.5, FAINT);
+    }
+    panel.scroll = panel.scroll.min(hidden);
     if panel.user.is_empty() {
         let at = second + vec2(0.0, 28.0);
         label(
@@ -1202,16 +1254,16 @@ fn browser(ui: &Ui, setter: &ParamSetter, panel: &mut Panel) {
     }
     let current = panel.preset_name();
     let mut notes = "Click a sound to load it. The panel keeps playing.".to_string();
-    let split = panel.factory.len();
     for (i, preset) in panel.presets().enumerate() {
         let (column, row) = if i < split {
-            (0, i)
+            (i / ROWS, i % ROWS)
         } else {
-            (1 + (i - split) / ROWS, (i - split) % ROWS)
+            let place = (i - split).wrapping_sub(panel.scroll);
+            if place >= YOURS {
+                continue;
+            }
+            (factory + place / ROWS, place % ROWS)
         };
-        if column >= columns || row >= ROWS {
-            continue;
-        }
         let min = origin + vec2(COLUMN * column as f32, 22.0 + 27.0 * row as f32);
         let r = Rect::from_min_size(min, vec2(COLUMN - 12.0, 25.0));
         let response = ui.interact(r, Id::new(("load", i)), Sense::click());
@@ -1233,22 +1285,28 @@ fn browser(ui: &Ui, setter: &ParamSetter, panel: &mut Panel) {
             11.0,
             color,
         );
-        label(
+        // Your own have no category, so their names get the room.
+        let kind = if i < split {
+            preset.category.to_uppercase()
+        } else {
+            String::new()
+        };
+        let kind = label(
             painter,
+            pos2(r.right() - 8.0, y),
+            Align2::RIGHT_CENTER,
+            &kind,
+            10.0,
+            FAINT,
+        );
+        let room = Rect::from_min_max(r.min, pos2(kind.left() - 6.0, r.bottom()));
+        label(
+            &painter.with_clip_rect(room),
             pos2(r.left() + 34.0, y),
             Align2::LEFT_CENTER,
             &preset.name,
             13.5,
             INK,
-        );
-        let kind = preset.category.to_uppercase();
-        label(
-            painter,
-            pos2(r.right() - 8.0, y),
-            Align2::RIGHT_CENTER,
-            &kind,
-            10.5,
-            FAINT,
         );
         if response.clicked() {
             panel.load(preset, setter);
@@ -1266,7 +1324,7 @@ fn browser(ui: &Ui, setter: &ParamSetter, panel: &mut Panel) {
     }
 }
 
-fn save_box(ui: &mut Ui, panel: &mut Panel, mut name: String) {
+fn save_box(ui: &mut Ui, panel: &mut Panel, mut name: String, shown: bool) {
     let window = Rect::from_min_size(pos2(640.0, 54.0), vec2(370.0, 116.0));
     let mut open = !curtain(ui, window);
     let origin = window.min + vec2(14.0, 12.0);
@@ -1280,7 +1338,17 @@ fn save_box(ui: &mut Ui, panel: &mut Panel, mut name: String) {
         AMBER,
     );
     let field = Rect::from_min_size(origin + vec2(0.0, 22.0), vec2(342.0, 28.0));
+    let id = Id::new("preset name");
+    if !shown {
+        // Start with the whole suggestion selected, so typing replaces it.
+        let mut state = egui::text_edit::TextEditState::default();
+        let ends = [0, name.chars().count()].map(egui::text::CCursor::new);
+        let range = egui::text::CCursorRange::two(ends[0], ends[1]);
+        state.cursor.set_char_range(Some(range));
+        state.store(ui.ctx(), id);
+    }
     let edit = egui::TextEdit::singleline(&mut name)
+        .id(id)
         .char_limit(40)
         .font(egui::FontId::proportional(15.0))
         .text_color(INK)
@@ -1311,24 +1379,27 @@ fn save_box(ui: &mut Ui, panel: &mut Panel, mut name: String) {
         open = false;
     }
     if open && !pressed[1] {
-        panel.overlay = Overlay::Save(name);
+        panel.overlay = Overlay::Save { name, shown: true };
     }
 }
 
-/// Plays notes from the computer keyboard. Only in the app: a host has its own use for the keys.
-fn computer_keys(ui: &Ui, setter: &ParamSetter, panel: &mut Panel) {
+/// Makes sure typed names arrive, and plays notes from the computer keyboard. The notes are only for
+/// the app: a host has its own use for the keys.
+fn keyboard_input(ui: &Ui, setter: &ParamSetter, panel: &mut Panel) {
+    let typing = matches!(panel.overlay, Overlay::Save { .. });
     if setter.raw_context.plugin_api() != PluginApi::Standalone {
+        let clicked = ui.input(|i| i.pointer.any_pressed());
+        panel.keyboard.follow_typing(typing, clicked);
         return;
     }
-    let typing = matches!(panel.overlay, Overlay::Save(_));
-    let (down, focused, lower, higher) = ui.input(|i| {
+    let focused = panel.keyboard.follow_app();
+    if !focused {
+        // Whatever is held now will be released somewhere else.
+        ui.ctx().input_mut(|i| i.keys_down.clear());
+    }
+    let (down, lower, higher) = ui.input(|i| {
         let down = KEYS.map(|k| i.key_down(k));
-        (
-            down,
-            i.focused,
-            i.key_pressed(Key::Z),
-            i.key_pressed(Key::X),
-        )
+        (down, i.key_pressed(Key::Z), i.key_pressed(Key::X))
     });
     if !typing {
         panel.octave = (panel.octave + higher as i32 - lower as i32).clamp(0, 8);

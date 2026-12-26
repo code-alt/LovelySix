@@ -1,11 +1,15 @@
 //! Decides which voices play which notes.
 //!
-//! The twelve voices form *units*. In binaural mode a unit is the pair `(2n, 2n + 1)`, one voice
-//! per ear, giving six notes. Otherwise a unit is a single voice, giving twelve.
+//! Voices form *units*. In binaural mode a unit is the pair `(2n, 2n + 1)`, one voice per ear;
+//! otherwise it is a single voice. The normal pool of twelve voices gives six binaural notes or
+//! twelve mono ones, and the doubled pool gives twelve or twenty-four.
 
 use crate::params::{UnisonShape, VoiceMode};
 
-pub const VOICES: usize = 12;
+/// Voices in the normal pool.
+pub const NORMAL_VOICES: usize = 12;
+/// Voices in the doubled pool.
+pub const VOICES: usize = 2 * NORMAL_VOICES;
 const STACK: usize = 24;
 
 /// Identifies a note. `voice_id` comes from hosts that number their notes; `-1` means unknown.
@@ -76,6 +80,7 @@ pub struct Held {
 pub struct Allocator {
     units: [Unit; VOICES],
     binaural: bool,
+    double: bool,
     clock: u32,
     next: usize,
     held: [Held; STACK],
@@ -83,10 +88,11 @@ pub struct Allocator {
 }
 
 impl Allocator {
-    pub fn new(binaural: bool) -> Self {
+    pub fn new(binaural: bool, double: bool) -> Self {
         Self {
             units: [Unit::EMPTY; VOICES],
             binaural,
+            double,
             clock: 0,
             next: 0,
             held: [Held {
@@ -101,8 +107,8 @@ impl Allocator {
         }
     }
 
-    pub fn reset(&mut self, binaural: bool) {
-        *self = Self::new(binaural);
+    pub fn reset(&mut self, binaural: bool, double: bool) {
+        *self = Self::new(binaural, double);
     }
 
     pub fn is_binaural(&self) -> bool {
@@ -111,10 +117,21 @@ impl Allocator {
 
     /// Number of notes that can sound at once.
     pub fn unit_count(&self) -> usize {
+        let pool = if self.double { VOICES } else { NORMAL_VOICES };
+        self.units_in(pool)
+    }
+
+    /// Units a full unison stack uses. The doubled pool does not make it thicker, so a patch sounds
+    /// the same with either.
+    pub fn stack_size(&self) -> usize {
+        self.units_in(NORMAL_VOICES)
+    }
+
+    fn units_in(&self, voices: usize) -> usize {
         if self.binaural {
-            VOICES / 2
+            voices / 2
         } else {
-            VOICES
+            voices
         }
     }
 
@@ -253,7 +270,7 @@ mod tests {
 
     #[test]
     fn six_pairs_or_twelve_singles() {
-        let mut a = Allocator::new(true);
+        let mut a = Allocator::new(true, false);
         let mut seen = Vec::new();
         for n in 0..6 {
             let u = a.pick(NoteId::new(0, 60 + n));
@@ -264,15 +281,31 @@ mod tests {
         // The seventh note takes the oldest unit.
         assert_eq!(a.pick(NoteId::new(0, 80)), 0);
 
-        let mut a = Allocator::new(false);
+        let mut a = Allocator::new(false, false);
         let mut units: Vec<usize> = (0..12).map(|n| a.pick(NoteId::new(0, 40 + n))).collect();
         units.sort_unstable();
         assert_eq!(units, (0..12).collect::<Vec<_>>());
     }
 
     #[test]
+    fn the_doubled_pool_plays_twice_as_many() {
+        for (binaural, notes) in [(true, 12), (false, 24)] {
+            let mut a = Allocator::new(binaural, true);
+            let mut seen = Vec::new();
+            for n in 0..notes {
+                let u = a.pick(NoteId::new(0, 40 + n));
+                seen.extend(a.voices_of(u));
+            }
+            seen.sort_unstable();
+            assert_eq!(seen, (0..24).collect::<Vec<_>>());
+            assert_eq!(a.pick(NoteId::new(0, 100)), 0);
+            assert_eq!(a.stack_size(), Allocator::new(binaural, false).unit_count());
+        }
+    }
+
+    #[test]
     fn released_units_are_stolen_first() {
-        let mut a = Allocator::new(true);
+        let mut a = Allocator::new(true, false);
         for n in 0..6 {
             a.pick(NoteId::new(0, 60 + n));
         }
@@ -282,7 +315,7 @@ mod tests {
 
     #[test]
     fn held_stack_keeps_order() {
-        let mut a = Allocator::new(true);
+        let mut a = Allocator::new(true, false);
         for n in [60, 64, 67] {
             a.push_held(NoteId::new(0, n), 1.0);
         }

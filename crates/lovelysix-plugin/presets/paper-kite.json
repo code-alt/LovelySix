@@ -1,0 +1,40 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Paper Kite",
+  "category": "Lead",
+  "author": "LovelySix",
+  "notes": "Nearly a whistle, with air in it. Slides far and wavers when you hold on.",
+  "params": {
+    "dds1_range": 1,
+    "dds1_wave": "SINE",
+    "dds2_range": "8'",
+    "dds2_wave": "TRI",
+    "delay_feedback": 0.46,
+    "delay_level": 0.3,
+    "delay_time": 0.68,
+    "drift": 0.4,
+    "env2_attack": 0.05,
+    "env2_release": 0.3,
+    "env2_sustain": 0.9,
+    "glide": 0.09,
+    "lfo1_phase": 0.5,
+    "lfo1_rate": 0.3,
+    "lfo1_wave": "SINE",
+    "lfo2_delay": 0.6,
+    "lfo2_pitch": 0.26,
+    "lfo2_rate": 5.3,
+    "lfo2_trigger": "ON",
+    "mix": 0.4,
+    "vca_level": 0.95,
+    "vcf_cutoff": 2600,
+    "vcf_key": "FULL",
+    "vcf_res": 0.35,
+    "voice_mode": "LEGATO"
+  },
+  "matrix": [
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.35 },
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.3 },
+    { "from": "LFO 1", "to": "PAN", "amount": 0.12 }
+  ]
+}

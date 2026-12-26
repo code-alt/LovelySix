@@ -1,0 +1,41 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Growl Cellar",
+  "category": "Bass",
+  "author": "LovelySix",
+  "notes": "DDS 2 shakes the filter at audio rate. The wheel decides how angry it gets.",
+  "params": {
+    "dds1_range": -1,
+    "dds1_wave": "SAW",
+    "dds2_range": "32'",
+    "dds2_tune": 0.04,
+    "dds2_wave": "TRI",
+    "drift": 0.2,
+    "env1_attack": 0.004,
+    "env1_decay": 0.4,
+    "env1_release": 0.15,
+    "env1_sustain": 0.3,
+    "env2_attack": 0.003,
+    "env2_decay": 0.8,
+    "env2_release": 0.12,
+    "env2_sustain": 0.85,
+    "glide": 0.04,
+    "lfo1_phase": 0.15,
+    "lfo2_pitch": 0,
+    "mix": 0.15,
+    "vca_level": 0.8,
+    "vcf_cutoff": 340,
+    "vcf_dds2": 0.42,
+    "vcf_drive": "2",
+    "vcf_env": 0.26,
+    "vcf_key": "HALF",
+    "vcf_res": 0.45,
+    "voice_mode": "LEGATO"
+  },
+  "matrix": [
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.3 },
+    { "from": "DDS 2", "to": "FREQ", "amount": 0.12 },
+    { "from": "TOUCH", "to": "RES", "amount": 0.3 }
+  ]
+}

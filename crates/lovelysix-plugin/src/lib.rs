@@ -13,6 +13,7 @@ use lovelysix_dsp::{NoteId, SynthLayer};
 use nih_plug::prelude::*;
 
 pub mod editor;
+pub mod keyboard;
 pub mod params;
 pub mod preset;
 pub mod sequence;
@@ -312,7 +313,7 @@ impl Plugin for LovelySix {
         let lights = self.layer.lights();
         self.shared.lfo1.set(lights.lfo1);
         self.shared.env1.set(lights.env1);
-        self.shared.voices.store(lights.voices as u32, Relaxed);
+        self.shared.voices.store(lights.voices, Relaxed);
         self.shared.peak[0].raise(lights.peak[0]);
         self.shared.peak[1].raise(lights.peak[1]);
         self.shared.tempo.set(self.layer.tempo());

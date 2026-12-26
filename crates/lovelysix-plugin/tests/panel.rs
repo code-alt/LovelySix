@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex};
 
 use lovelysix_plugin::editor::{draw, Panel, HEIGHT, WIDTH};
 use lovelysix_plugin::params::SynthParams;
+use lovelysix_plugin::preset::{self, Preset};
 use lovelysix_plugin::shared::Shared;
 use nih_plug::prelude::*;
 use nih_plug_egui::egui::{
     epaint::{ClippedPrimitive, Primitive},
-    pos2, vec2, Color32, Context, Event, Id, ImageData, Modifiers, PointerButton, Pos2, RawInput,
-    Rect, TextureId,
+    pos2, vec2, Color32, Context, Event, Id, ImageData, Modifiers, MouseWheelUnit, PointerButton,
+    Pos2, RawInput, Rect, TextureId,
 };
 
 /// A host that writes down what the panel asks for.
@@ -417,6 +418,51 @@ fn steps_can_be_edited() {
     rig.click(button(0));
     rig.click(button(5));
     assert_eq!(pattern.step(5).count, 0);
+}
+
+#[test]
+fn a_long_list_of_own_presets_scrolls() {
+    let folder = std::env::temp_dir().join("lovelysix-panel-test");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    for i in 0..40 {
+        let name = if i == 2 {
+            "Own 02 with a name as long as they come".to_string()
+        } else {
+            format!("Own {i:02}")
+        };
+        let preset = Preset::capture(&SynthParams::default(), &name);
+        std::fs::write(folder.join(format!("{i}.json")), preset.to_json()).unwrap();
+    }
+    let mut rig = Rig::new(PluginApi::Clap, 2.0);
+    // SAFETY: Windows keeps its environment behind a lock, and no other test minds which presets
+    // there are.
+    #[allow(unused_unsafe)]
+    unsafe {
+        std::env::set_var("LOVELYSIX_PRESETS", &folder)
+    };
+    let list = rig.rect(Id::new("preset")).unwrap().center();
+    rig.click(list);
+    let first = preset::FACTORY.len();
+    let shown = |rig: &Rig, i: usize| rig.rect(Id::new(("load", first + i))).is_some();
+    assert!(shown(&rig, 0) && shown(&rig, 31) && !shown(&rig, 32));
+    rig.save("long_list");
+
+    for _ in 0..3 {
+        rig.frame(vec![Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: vec2(0.0, -1.0),
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    assert!(!shown(&rig, 7) && shown(&rig, 8) && shown(&rig, 39));
+    let last = rig.rect(Id::new(("load", first + 39))).unwrap().center();
+    rig.click(last);
+    let name = rig.params.preset_name.read().unwrap().clone();
+    assert_eq!(name, "Own 39");
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 #[test]
