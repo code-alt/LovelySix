@@ -1,0 +1,61 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Orbit Line",
+  "category": "Sequence",
+  "author": "LovelySix",
+  "notes": "Seven steps against an echo of three, so the pattern keeps shifting under itself. Hold one key.",
+  "params": {
+    "chorus": "I",
+    "dds1_morph": 11,
+    "dds1_wave": "WAVE",
+    "dds2_range": "4'",
+    "dds2_wave": "SINE",
+    "delay_feedback": 0.55,
+    "delay_level": 0.36,
+    "delay_time": 0.64,
+    "drift": 0.4,
+    "env1_attack": 0.001,
+    "env1_decay": 0.3,
+    "env1_release": 0.3,
+    "env1_sustain": 0.1,
+    "env2_attack": 0.001,
+    "env2_decay": 0.8,
+    "env2_release": 0.6,
+    "env2_sustain": 0.1,
+    "lfo1_phase": 0.5,
+    "lfo1_rate": 0.08,
+    "lfo1_wave": "SINE",
+    "lfo2_pitch": 0,
+    "mix": 0.25,
+    "seq_division": "1/8",
+    "seq_gate": 0.6,
+    "seq_mode": "SEQ",
+    "seq_on": true,
+    "seq_tempo": 132,
+    "sync": true,
+    "vca_level": 1,
+    "vcf_cutoff": 1500,
+    "vcf_drive": "1",
+    "vcf_env": 0.22,
+    "vcf_key": "HALF",
+    "vcf_res": 0.2
+  },
+  "matrix": [
+    { "from": "LFO 1", "to": "WAVE", "amount": 0.2 },
+    { "from": "LFO 1", "to": "PAN", "amount": 0.4 },
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 }
+  ],
+  "sequence": {
+    "length": 7,
+    "steps": [
+      { "notes": [60], "accent": true },
+      { "notes": [64] },
+      { "notes": [67] },
+      { "notes": [71] },
+      { "notes": [74] },
+      { "notes": [71] },
+      { "notes": [67] }
+    ]
+  }
+}

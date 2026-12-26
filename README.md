@@ -6,8 +6,8 @@ digital oscillators and modulation, an analog-style filter and amplifier, and vo
 pairs with the left and right ear running separately.
 
 LovelySix is an independent project. It is not made, endorsed or supported by UDO Audio. It contains no
-firmware, samples, wavetables or artwork from the hardware. "Super 6" is mentioned only to say what
-inspired it.
+firmware, samples, wavetables, patches or artwork from the hardware. "Super 6" is mentioned only to say what
+inspired it and which files it can read.
 
 ![The LovelySix app playing the preset Wide Open Sky](docs/panel.png)
 
@@ -99,9 +99,12 @@ display shows its exact value.
 
 - Drag a fader up or down. Hold Shift for fine steps. The mouse wheel works too.
 - Double-click or right-click puts it back to its default.
+- Drag the corner at the bottom right to resize the panel. It remembers its size.
 - `<` and `>` step through the presets, and a click on the preset name opens the list. SAVE asks for a name
   and keeps your own in `Documents\LovelySix\Presets`, as readable JSON files you can share. Set the
   environment variable `LOVELYSIX_PRESETS` to use another folder.
+- A new preset silences the old one at once, echoes included. It also empties the sequencer, unless it
+  brings a pattern of its own.
 - Drag a sequencer step up or down for its note, right-click to empty it. RECORD fills steps from the
   keyboard, and LAST ends the pattern at the selected step.
 - In the modulation matrix every cell is an amount: drag up for positive, down for negative.
@@ -119,7 +122,7 @@ heaviest kind of patch with all twelve held uses about half a core at 4X oversam
 8X, which is too much to play live. Stay at 4X with twelve voices unless the patch is light.
 
 **LFO 1** goes from one cycle in twenty seconds to 20 kHz. RANGE set to TRACK makes it follow the
-keyboard, for FM that stays in tune.
+keyboard, for FM that stays in tune. DELAY holds its modulation back after a key press and then fades it in.
 
 | MIDI | Effect |
 | --- | --- |
@@ -132,56 +135,68 @@ keyboard, for FM that stays in tune.
 
 ## Factory presets
 
-| | Preset | Kind | Shows |
-| --- | --- | --- | --- |
-| 1 | Wide Open Sky | Pad | Super Wave pad, filters sweeping in opposite directions per ear |
-| 2 | Glass Tide | Pad | two copies of a turning wavetable, one per ear |
-| 3 | Slow Lantern | Pad | binaural pulse-width breathing |
-| 4 | Two Rooms | Pad | tremolo handed from ear to ear |
-| 5 | Choir of Sixes | Pad | resonance with late vibrato |
-| 6 | Northern Lamp | Pad | a Super Wave stack whose spread is modulated |
-| 7 | Paper Lungs | Pad | looping ENV 1 as breath |
-| 8 | Cathedral Fog | Pad | vowel waves in a long echo |
-| 9 | Opposite Weather | Pad | pulse width and filter half a cycle apart per ear |
-| 10 | Ensemble Strings | Strings | twelve mono voices and both choruses |
-| 11 | Late Quartet | Strings | velocity, touch and late vibrato |
-| 12 | Frozen Violins | Strings | tremolo out of step between the ears |
-| 13 | Harbor Brass | Brass | velocity opening the filter |
-| 14 | Copper Parade | Brass | a wide stack for short chords |
-| 15 | Linear Bells | Keys | linear FM from DDS 2 |
-| 16 | Velvet Tines | Keys | electric piano from linear FM |
-| 17 | Felt Hammer | Keys | ENV 1 following the keyboard |
-| 18 | Music Box Moon | Keys | notes placed from left to right by pitch |
-| 19 | Drawbar Chapel | Organ | a rotor on the wheel |
-| 20 | Reed Cabinet | Organ | wave slot 2 with a narrow pulse |
-| 21 | Copper Strings | Pluck | filter pluck with full key tracking |
-| 22 | Rain on Glass | Pluck | a random wave and side for every note |
-| 23 | Nylon Ghost | Pluck | a short burst of FM as the attack |
-| 24 | Super Lead | Lead | the full Super Wave, seven saws per ear |
-| 25 | Torn Sync | Lead | hard sync swept by ENV 1 |
-| 26 | Legato Ribbon | Lead | gliding mono lead |
-| 27 | Paper Kite | Lead | delayed vibrato on a near-sine |
-| 28 | Stacked Fifths | Lead | unison with octave and fifth |
-| 29 | Hollow Blade | Lead | touch moving through the wave slots |
-| 30 | Round Bass | Bass | sub-oscillator, mono in both ears |
-| 31 | Deep Floor | Bass | a sine through the second drive stage |
-| 32 | Growl Cellar | Bass | DDS 2 on the filter at audio rate |
-| 33 | Wide Load | Bass | beating saws over a steady low end |
-| 34 | Pulse Runner | Bass | ENV 1 on the pulse width |
-| 35 | Ring Foundry | FM | LFO 1 at audio rate on pitch |
-| 36 | Tuned Static | FM | LFO 1 at audio rate on the singing filter |
-| 37 | Iron Lotus | FM | LFO 1 as a ring modulator in tune with the keys |
-| 38 | Rising Motor | FM | LFO 1 climbing from wobble to audio rate |
-| 39 | Rubber Circuit | Sequence | the sequencer with accents and slides; hold one key |
-| 40 | Clockwork Garden | Sequence | arpeggio into the synced delay |
-| 41 | Night Bus | Sequence | a 16-step line; hold one key |
-| 42 | Polar Arp | Sequence | three octaves with swing |
-| 43 | Slow Signal | Sequence | two-note steps; hold one key |
-| 44 | Loose Gears | Sequence | random arpeggio, random filter |
-| 45 | Breathing Machine | Texture | looping ENV 1 and sample and hold |
-| 46 | Far Machinery | Texture | cross modulation two octaves down |
-| 47 | Radio Snow | Texture | filtered noise drifting past |
-| 48 | Undertow | Texture | ENV 1 looping at a different speed per key |
+96 presets in six banks of 16, best first: A to C are the first set, D to F the second. The list on the
+panel shows what kind of sound each one is, with a line about it when you point at it. Presets of the kind
+Sequence play by themselves: hold one key or a chord, as the description says.
+
+| | Bank A | Bank B | Bank C | Bank D | Bank E | Bank F |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Wide Open Sky | Opposite Weather | Copper Strings | Aurora Drift | Glass Stairs | Orbit Line |
+| 2 | Glass Tide | Super Lead | Deep Floor | Long Drive Home | Velour | Wintering |
+| 3 | Northern Lamp | Polar Arp | Torn Sync | Amber Room | Silver Thread | Cassette Keys |
+| 4 | Velvet Tines | Felt Hammer | Iron Lotus | Slow Bloom | Kite Strings | Soft Fanfare |
+| 5 | Clockwork Garden | Slow Lantern | Far Machinery | Night Singer | Low Cloud | Slow Tar |
+| 6 | Two Rooms | Frozen Violins | Hollow Blade | Winter Strings | Moon Train | Thumb Piano |
+| 7 | Legato Ribbon | Wide Load | Loose Gears | Firefly Field | Frost Bells | Satellite Garden |
+| 8 | Late Quartet | Undertow | Growl Cellar | Weightless | Elastic Floor | Glass Flute |
+| 9 | Rain on Glass | Music Box Moon | Breathing Machine | Water Clock | Ember Field | Paper Planes |
+| 10 | Choir of Sixes | Paper Kite | Pulse Runner | Distant Horns | Ivory Weather | Granite |
+| 11 | Night Bus | Slow Signal | Ring Foundry | Basement Sun | Cloud Organ | Attic Wind |
+| 12 | Harbor Brass | Copper Parade | Radio Snow | Midnight Chapel | Comet Tail | Lonely Satellite |
+| 13 | Round Bass | Nylon Ghost | Silk Horizon | Deep Current | Whale Road | Paper Bells |
+| 14 | Cathedral Fog | Paper Lungs | Velvet Orbit | Snow Globe | Tide Table | Sub Station |
+| 15 | Linear Bells | Rubber Circuit | Moth Light | Golden Section | Harp of Wires | Quiet Engine |
+| 16 | Drawbar Chapel | Reed Cabinet | Low Tide Bells | Halo | Temple Bowl | Dust Motes |
+
+## Your own waveforms
+
+Click the preset name, then WAVES, then IMPORT FILES or IMPORT FOLDER. Or drop files and folders anywhere on
+the panel. LovelySix reads:
+
+- `.wav` files that hold a single cycle, up to 16,384 samples long;
+- `.ws6` files, the waveform format of the Super 6.
+
+They are copied to `%APPDATA%\LovelySix\waveforms`, one folder per pack, and stay there for every project
+(`LOVELYSIX_WAVES` names another folder). Click one in the list to play it: DDS 1 switches to USER. With DDS 1
+on USER, the WAVE position of LFO 1 uses the same waveform. A click on the wave picture in the DDS 1 section
+opens the list as well.
+
+A DAW project keeps a copy of the waveform it uses, so it also opens on a PC without the library. A preset
+only keeps the waveform's name and fingerprint. If the waveform is missing, the preset is greyed out and says
+which one it needs.
+
+## Super 6 patches
+
+LovelySix can convert patches you have from the hardware (`.s6`). None are included.
+
+1. Import the waveforms first, as above.
+2. Import the patches: a single file, a bank, or the whole folder. They appear under IMPORTED with their bank
+   and button, such as C4.
+
+A patch that plays a waveform you have not imported is left out, and the message says which waveform is
+missing. Import both at once and the order takes care of itself. The converted presets are ordinary files in
+`Documents\LovelySix\Presets\Imported`; importing a patch again replaces its preset.
+
+Expect a relative, not a twin. UDO has not published the format, so it was worked out from the files and from
+panel readings other owners have posted, and it was not checked against the hardware by ear:
+
+- Switches, wave choice, ranges, tuning and most faders carry over directly.
+- Envelope and glide times, the high-pass and the filter's key tracking are estimates.
+- The patch volume was not found in the files, so each patch is set to about the loudness of the factory
+  presets.
+- Modulation from the bender, and to envelope or delay times, has no counterpart here and is left out. The
+  preset's description counts what was dropped. Pedal and CV routings go to the modulation wheel.
+- Sequences are separate files on the hardware and are not read.
 
 ## What differs from the hardware
 
@@ -215,7 +230,11 @@ cargo run --release -p lovelysix-verify -- check  # spectra, tuning, timing, sta
 cargo run --release -p lovelysix-verify -- render renders   # WAV files to listen to
 cargo run --release -p lovelysix-verify -- speed  # processor load
 cargo test --release -p lovelysix-plugin --test typing -- --ignored   # types into a real window
+cargo test --release -p lovelysix-plugin --test resizing -- --ignored # drags a real window's corner
 ```
+
+`tests/collection.rs` imports a folder of real waveforms and patches, named by `LOVELYSIX_COLLECTION`, and lists
+what came of it.
 
 The panel tests also save pictures of the panel in `target\panel`. The typing test opens the panel in a
 host window that keeps every key for itself, so it needs a desktop and OpenGL.

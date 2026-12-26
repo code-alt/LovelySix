@@ -1,0 +1,42 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Basement Sun",
+  "category": "Bass",
+  "author": "LovelySix",
+  "notes": "A round square an octave down with a warm saw on top. The wheel lets the light in.",
+  "params": {
+    "dds1_detune": 0.12,
+    "dds1_super": "HALF",
+    "dds1_wave": "SAW",
+    "dds2_range": "16'",
+    "dds2_wave": "SQUARE",
+    "drift": 0.3,
+    "env1_attack": 0.001,
+    "env1_decay": 0.35,
+    "env1_release": 0.15,
+    "env1_sustain": 0.2,
+    "env2_attack": 0.001,
+    "env2_decay": 0.6,
+    "env2_release": 0.15,
+    "env2_sustain": 0.75,
+    "glide": 0.03,
+    "lfo1_phase": 0.5,
+    "lfo1_rate": 0.2,
+    "lfo1_wave": "SINE",
+    "lfo2_pitch": 0,
+    "mix": 0.5,
+    "vca_level": 0.94,
+    "vcf_cutoff": 260,
+    "vcf_drive": "1",
+    "vcf_env": 0.3,
+    "vcf_key": "HALF",
+    "vcf_lfo1": 0.2,
+    "vcf_res": 0.2,
+    "voice_mode": "SOLO"
+  },
+  "matrix": [
+    { "from": "VEL", "to": "FREQ", "amount": 0.2 },
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 }
+  ]
+}

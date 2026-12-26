@@ -1,0 +1,57 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Tide Table",
+  "category": "Sequence",
+  "author": "LovelySix",
+  "notes": "Four slow chords with a tremolo that swaps ears on every eighth. Hold one key.",
+  "params": {
+    "chorus": "I",
+    "dds1_detune": 0.3,
+    "dds1_super": "FULL",
+    "dds1_wave": "SAW",
+    "dds2_range": "16'",
+    "dds2_wave": "TRI",
+    "delay_feedback": 0.5,
+    "delay_level": 0.3,
+    "delay_time": 0.47,
+    "drift": 0.5,
+    "env1_attack": 0.3,
+    "env1_decay": 1,
+    "env1_release": 0.6,
+    "env1_sustain": 0.4,
+    "env2_attack": 0.08,
+    "env2_decay": 1,
+    "env2_release": 1.2,
+    "env2_sustain": 0.8,
+    "lfo1_phase": 0.5,
+    "lfo1_rate": 0.42,
+    "lfo1_wave": "SINE",
+    "lfo2_pitch": 0,
+    "mix": 0.3,
+    "seq_division": "1/2",
+    "seq_gate": 1,
+    "seq_mode": "SEQ",
+    "seq_on": true,
+    "seq_tempo": 84,
+    "sync": true,
+    "vca_lfo1": 0.5,
+    "vcf_cutoff": 900,
+    "vcf_env": 0.24,
+    "vcf_key": "HALF",
+    "vcf_res": 0.15
+  },
+  "matrix": [
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 }
+  ],
+  "sequence": {
+    "length": 4,
+    "steps": [
+      { "notes": [60, 67, 75] },
+      { "notes": [60, 67, 74] },
+      { "notes": [56, 63, 72] },
+      { "notes": [58, 65, 74] }
+    ]
+  }
+}

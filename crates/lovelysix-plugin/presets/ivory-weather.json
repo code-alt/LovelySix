@@ -1,0 +1,43 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Ivory Weather",
+  "category": "Keys",
+  "author": "LovelySix",
+  "notes": "A dark upright with weather behind it: after a second the tone starts to drift between the ears.",
+  "params": {
+    "chorus": "I",
+    "dds1_wave": "SAW",
+    "dds2_range": "8'",
+    "dds2_tune": 0.03,
+    "dds2_wave": "TRI",
+    "delay_feedback": 0.45,
+    "delay_level": 0.2,
+    "delay_time": 0.72,
+    "drift": 0.4,
+    "env1_attack": 0.001,
+    "env1_decay": 0.7,
+    "env1_release": 0.5,
+    "env1_sustain": 0.15,
+    "env2_attack": 0.002,
+    "env2_decay": 4,
+    "env2_release": 0.9,
+    "env2_sustain": 0.2,
+    "lfo1_delay": 1,
+    "lfo1_phase": 0.5,
+    "lfo1_rate": 0.24,
+    "lfo1_wave": "SINE",
+    "lfo2_pitch": 0,
+    "mix": 0.5,
+    "vca_level": 0.61,
+    "vcf_cutoff": 800,
+    "vcf_env": 0.3,
+    "vcf_key": "HALF",
+    "vcf_res": 0.05
+  },
+  "matrix": [
+    { "from": "LFO 1", "to": "FREQ", "amount": 0.4 },
+    { "from": "LFO 1", "to": "PAN", "amount": 0.3 },
+    { "from": "VEL", "to": "FREQ", "amount": 0.4 }
+  ]
+}

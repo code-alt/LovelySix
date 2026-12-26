@@ -1,0 +1,43 @@
+{
+  "format": "lovelysix-preset",
+  "version": 1,
+  "name": "Cloud Organ",
+  "category": "Organ",
+  "author": "LovelySix",
+  "notes": "Drawbars seen from far below, with a slow chorus of copies around them.",
+  "params": {
+    "chorus": "I+II",
+    "dds1_detune": 0.2,
+    "dds1_morph": 0,
+    "dds1_super": "FULL",
+    "dds1_wave": "WAVE",
+    "dds2_range": "2'",
+    "dds2_wave": "SINE",
+    "delay_feedback": 0.55,
+    "delay_level": 0.3,
+    "delay_time": 0.8,
+    "drift": 0.4,
+    "env2_attack": 0.12,
+    "env2_decay": 0.5,
+    "env2_release": 1.4,
+    "env2_sustain": 1,
+    "hpf_cutoff": 90,
+    "hpf_mode": "MANUAL",
+    "lfo1_phase": 0.5,
+    "lfo1_rate": 0.2,
+    "lfo1_wave": "SINE",
+    "lfo2_pitch": 0,
+    "mix": 0.18,
+    "vca_level": 0.64,
+    "vcf_cutoff": 3200,
+    "vcf_env": 0,
+    "vcf_key": "HALF",
+    "vcf_res": 0.05
+  },
+  "matrix": [
+    { "from": "LFO 1", "to": "WAVE", "amount": 0.08 },
+    { "from": "LFO 1", "to": "PAN", "amount": 0.2 },
+    { "from": "WHEEL", "to": "RATE", "amount": 0.4 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 }
+  ]
+}
