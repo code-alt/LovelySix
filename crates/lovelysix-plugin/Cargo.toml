@@ -1,0 +1,15 @@
+[package]
+name = "lovelysix-plugin"
+description = "LovelySix as a CLAP and VST3 instrument and a standalone app."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+lovelysix-dsp = { workspace = true }
+nih_plug = { workspace = true, features = ["standalone"] }
+nih_plug_egui = { workspace = true }

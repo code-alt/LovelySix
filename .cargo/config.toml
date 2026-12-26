@@ -1,0 +1,7 @@
+[alias]
+xtask = "run --package xtask --release --"
+
+# SSE4.1 (every x86-64 PC since about 2009) lets the oscillator and filter
+# loops vectorise properly.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=x86-64-v2"]

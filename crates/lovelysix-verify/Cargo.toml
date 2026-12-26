@@ -1,0 +1,12 @@
+[package]
+name = "lovelysix-verify"
+description = "Headless render and measurement harness for the LovelySix engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+lovelysix-dsp = { workspace = true }
+hound = "3.5"
+rustfft = "6.2"

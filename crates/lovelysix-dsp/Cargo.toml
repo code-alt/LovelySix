@@ -1,0 +1,9 @@
+[package]
+name = "lovelysix-dsp"
+description = "Real-time safe synthesis engine for LovelySix. No UI, host or third-party dependencies."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
