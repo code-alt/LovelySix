@@ -13,12 +13,15 @@ use lovelysix_dsp::{NoteId, SynthLayer};
 use nih_plug::prelude::*;
 
 pub mod editor;
+pub mod import;
 pub mod keyboard;
 pub mod params;
 pub mod preset;
 pub mod sequence;
 pub mod shared;
 pub mod standalone;
+pub mod super6;
+pub mod waves;
 pub mod window;
 
 use params::{Live, SynthParams};
@@ -241,6 +244,7 @@ impl Plugin for LovelySix {
             self.rate = config.sample_rate;
             self.layer = SynthLayer::new(self.rate, UNIT);
             self.layer.set_pattern(self.params.sequence.0.clone());
+            drop(self.layer.set_user_wave(self.params.wave.0.prepare()));
             self.ready = true;
         }
         self.follow_params();
@@ -266,6 +270,10 @@ impl Plugin for LovelySix {
     ) -> ProcessStatus {
         if self.shared.new_patch.swap(false, Relaxed) {
             self.layer.change_patch();
+        }
+        if let Some(wave) = self.params.wave.0.take() {
+            let old = self.layer.set_user_wave(wave);
+            self.params.wave.0.retire(old);
         }
         self.follow_params();
 

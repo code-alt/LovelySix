@@ -1,6 +1,7 @@
-//! Sixteen original single-cycle waves, stored as one band-limited table per octave.
+//! Sixteen original single-cycle waves, stored as one band-limited table per octave, and room for
+//! one that the player brings along.
 //!
-//! The waves are computed from formulas at start-up. Nothing is sampled from hardware.
+//! The built-in waves are computed from formulas at start-up. Nothing is sampled from hardware.
 
 use std::f64::consts::PI;
 use std::sync::{Arc, OnceLock};
@@ -39,23 +40,7 @@ impl WaveBank {
         let mut tables = Vec::with_capacity(WAVE_COUNT * LEVELS);
         for slot in 0..WAVE_COUNT {
             let (re, im) = spectrum(slot);
-            let mut scale = 0.0;
-            for level in 0..LEVELS {
-                let wave = synthesise(&re, &im, MAX_HARMONIC >> level);
-                if level == 0 {
-                    // Every level shares the scale of the full-bandwidth wave, so the loudness
-                    // does not jump between octaves.
-                    let peak = wave.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-                    let rms = (wave.iter().map(|x| x * x).sum::<f64>() / wave.len() as f64).sqrt();
-                    scale = (0.62 / rms).min(1.25 / peak);
-                }
-                let mut table = [0.0f32; TABLE_LEN + 1];
-                for (dst, src) in table.iter_mut().zip(wave.iter()) {
-                    *dst = (src * scale) as f32;
-                }
-                table[TABLE_LEN] = table[0];
-                tables.push(table);
-            }
+            tables.extend(levels(&re, &im));
         }
 
         let mut sine = Box::new([0.0f32; TABLE_LEN + 1]);
@@ -75,6 +60,74 @@ impl WaveBank {
     pub fn table(&self, slot: usize, level: usize) -> &Table {
         &self.tables[slot.min(WAVE_COUNT - 1) * LEVELS + level.min(LEVELS - 1)]
     }
+}
+
+/// A single-cycle wave from outside, prepared like the built-in ones.
+pub struct UserWave {
+    tables: Vec<Table>,
+}
+
+impl UserWave {
+    /// Prepares one cycle of any length. An empty or silent one becomes silence.
+    ///
+    /// Allocates and takes about a millisecond, so keep it off the audio thread.
+    pub fn new(cycle: &[f32]) -> Self {
+        let (re, im) = harmonics(cycle);
+        Self {
+            tables: levels(&re, &im),
+        }
+    }
+
+    #[inline(always)]
+    pub fn table(&self, level: usize) -> &Table {
+        &self.tables[level.min(LEVELS - 1)]
+    }
+}
+
+/// Until something is loaded, a sine.
+impl Default for UserWave {
+    fn default() -> Self {
+        let sine = |i: usize| (2.0 * PI * i as f64 / TABLE_LEN as f64).sin() as f32;
+        Self::new(&(0..TABLE_LEN).map(sine).collect::<Vec<_>>())
+    }
+}
+
+/// Every wave an oscillator can look up.
+#[derive(Clone, Copy)]
+pub struct Waves<'a> {
+    pub bank: &'a WaveBank,
+    pub user: &'a UserWave,
+}
+
+/// Redraws one cycle of any length with [`TABLE_LEN`] points, without its DC offset.
+pub fn resample(cycle: &[f32]) -> Vec<f32> {
+    let (re, im) = harmonics(cycle);
+    let wave = synthesise(&re, &im, MAX_HARMONIC);
+    wave.into_iter().map(|x| x as f32).collect()
+}
+
+/// One table per octave. Every level shares the scale of the full-bandwidth wave, so the loudness
+/// does not jump between octaves.
+fn levels(re: &[f64], im: &[f64]) -> Vec<Table> {
+    let mut scale = 0.0;
+    (0..LEVELS)
+        .map(|level| {
+            let wave = synthesise(re, im, MAX_HARMONIC >> level);
+            if level == 0 {
+                let peak = wave.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+                let rms = (wave.iter().map(|x| x * x).sum::<f64>() / wave.len() as f64).sqrt();
+                if peak > 1.0e-6 {
+                    scale = (0.62 / rms).min(1.25 / peak);
+                }
+            }
+            let mut table = [0.0f32; TABLE_LEN + 1];
+            for (dst, src) in table.iter_mut().zip(wave.iter()) {
+                *dst = (src * scale) as f32;
+            }
+            table[TABLE_LEN] = table[0];
+            table
+        })
+        .collect()
 }
 
 /// Picks the brightest table whose harmonics stay below the oversampled Nyquist frequency.
@@ -243,15 +296,43 @@ fn spectrum(slot: usize) -> (Vec<f64>, Vec<f64>) {
 
 /// Samples a time-domain shape densely, then keeps only the harmonics the tables can hold.
 fn analyse(shape: impl Fn(f64) -> f64) -> (Vec<f64>, Vec<f64>) {
-    let mut re: Vec<f64> = (0..SOURCE_LEN)
-        .map(|i| shape(i as f64 / SOURCE_LEN as f64))
+    let dense = (0..SOURCE_LEN).map(|i| shape(i as f64 / SOURCE_LEN as f64));
+    transform(dense.collect())
+}
+
+/// The harmonics of one sampled cycle, up to what the tables can hold.
+fn harmonics(cycle: &[f32]) -> (Vec<f64>, Vec<f64>) {
+    let n = cycle.len();
+    let samples: Vec<f64> = cycle
+        .iter()
+        .map(|x| if x.is_finite() { *x as f64 } else { 0.0 })
         .collect();
-    let mut im = vec![0.0; SOURCE_LEN];
-    fft(&mut re, &mut im, false);
-    let k = 2.0 / SOURCE_LEN as f64;
+    if n.is_power_of_two() && n >= 4 {
+        return transform(samples);
+    }
     let mut out_re = vec![0.0; MAX_HARMONIC + 1];
     let mut out_im = vec![0.0; MAX_HARMONIC + 1];
-    for h in 1..=MAX_HARMONIC {
+    let turn: Vec<(f64, f64)> = (0..n)
+        .map(|i| (2.0 * PI * i as f64 / n as f64).sin_cos())
+        .collect();
+    for h in 1..=MAX_HARMONIC.min(n.saturating_sub(1) / 2) {
+        for (i, x) in samples.iter().enumerate() {
+            let (sin, cos) = turn[i * h % n];
+            out_re[h] += x * cos * 2.0 / n as f64;
+            out_im[h] -= x * sin * 2.0 / n as f64;
+        }
+    }
+    (out_re, out_im)
+}
+
+fn transform(mut re: Vec<f64>) -> (Vec<f64>, Vec<f64>) {
+    let n = re.len();
+    let mut im = vec![0.0; n];
+    fft(&mut re, &mut im, false);
+    let k = 2.0 / n as f64;
+    let mut out_re = vec![0.0; MAX_HARMONIC + 1];
+    let mut out_im = vec![0.0; MAX_HARMONIC + 1];
+    for h in 1..=MAX_HARMONIC.min(n / 2 - 1) {
         out_re[h] = re[h] * k;
         out_im[h] = im[h] * k;
     }
@@ -278,6 +359,33 @@ mod tests {
                 (bank.table(slot, 0).iter().map(|x| x * x).sum::<f32>() / TABLE_LEN as f32).sqrt();
             assert!((0.2..0.7).contains(&rms), "{} rms {rms}", WAVE_NAMES[slot]);
         }
+    }
+
+    #[test]
+    fn cycles_of_any_length_keep_their_shape() {
+        let shape = |x: f32| {
+            let w = std::f32::consts::TAU * x;
+            0.8 * w.sin() + 0.3 * (3.0 * w).cos() + 0.25
+        };
+        for n in [2_048usize, 1_764, 600, 337] {
+            let cycle: Vec<f32> = (0..n).map(|i| shape(i as f32 / n as f32)).collect();
+            for (i, x) in resample(&cycle).iter().enumerate() {
+                let goal = shape(i as f32 / TABLE_LEN as f32) - 0.25;
+                assert!((x - goal).abs() < 1.0e-4, "{n} at {i}: {x} for {goal}");
+            }
+        }
+    }
+
+    #[test]
+    fn odd_user_waves_are_harmless() {
+        for cycle in [&[][..], &[1.0], &[0.0; 64], &[f32::NAN; 100], &[0.3, -0.3]] {
+            let wave = UserWave::new(cycle);
+            for level in 0..LEVELS {
+                assert!(wave.table(level).iter().all(|x| x.abs() < 2.0));
+            }
+        }
+        let sine = UserWave::default();
+        assert!((sine.table(LEVELS - 1)[TABLE_LEN / 4] - 0.877).abs() < 0.01);
     }
 
     #[test]

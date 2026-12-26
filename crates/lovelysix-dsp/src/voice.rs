@@ -13,7 +13,7 @@ use crate::params::{
     Ctl, Dds2Mode, Env1Mode, FilterEnv, Frame, LayerParams, Lfo1Audio, Lfo1Mode, Lfo1Range,
     Lfo2Trigger, SpreadSource, SuperMode, VcaEnv,
 };
-use crate::wavetable::WaveBank;
+use crate::wavetable::Waves;
 use crate::BLOCK;
 
 /// Detune of the widest sister at full DETUNE, in octaves (about 90 cents).
@@ -30,7 +30,7 @@ pub struct Context<'a> {
     pub params: &'a LayerParams,
     pub frames: &'a [Frame],
     pub routing: &'a Routing,
-    pub bank: &'a WaveBank,
+    pub waves: Waves<'a>,
     /// Host sample rate.
     pub rate: f32,
     pub oversampling: usize,
@@ -144,6 +144,8 @@ pub struct Voice {
     gate_env: Envelope,
     lfo1: Position,
     lfo1_seed: u32,
+    /// Seconds since the key press, for the fade-in of LFO 1.
+    lfo1_age: f32,
     lfo2: Lfo2,
     /// Latest modulator outputs, for destinations that update at the host rate.
     lfo1_out: f32,
@@ -187,6 +189,7 @@ impl Voice {
             gate_env: Envelope::new(rate),
             lfo1: 0,
             lfo1_seed: 0,
+            lfo1_age: 0.0,
             lfo2: Lfo2::default(),
             lfo1_out: 0.0,
             dds2_out: 0.0,
@@ -254,6 +257,7 @@ impl Voice {
                 self.lfo1_seed = s.seed;
             }
         }
+        self.lfo1_age = 0.0;
         self.lfo2.restart(lfo2_phase);
         self.configure(p);
         self.env1.gate_on();
@@ -605,6 +609,8 @@ impl Voice {
                 cycles
             };
             let step = lfo::to_step(cycles);
+            self.lfo1_age += seconds;
+            let fade = lfo::fade_in(self.lfo1_age, p.lfo1.delay);
             let offset = if cx.binaural && self.side == 1 {
                 (ctl(Ctl::LfoPhase).clamp(0.0, 1.0) as f64 * 4_294_967_296.0) as u64
             } else {
@@ -612,7 +618,7 @@ impl Voice {
             };
 
             for _ in 0..os {
-                let l = if once {
+                let whole = if once {
                     // The right channel runs the same single cycle, only later.
                     if self.lfo1 < offset || lfo::finished(self.lfo1, offset) {
                         0.0
@@ -623,7 +629,7 @@ impl Voice {
                             step,
                             self.lfo1_seed,
                             morph,
-                            cx.bank,
+                            &cx.waves,
                         )
                     }
                 } else {
@@ -633,9 +639,10 @@ impl Voice {
                         step,
                         self.lfo1_seed,
                         morph,
-                        cx.bank,
+                        &cx.waves,
                     )
                 };
+                let l = whole * fade;
                 if !(once && lfo::finished(self.lfo1, offset)) {
                     self.lfo1 = self.lfo1.wrapping_add(step);
                 }
@@ -656,16 +663,22 @@ impl Voice {
                 let restart = std::mem::take(&mut self.restart_dds2).then_some(0.0);
                 let width = width + l * width_lfo;
                 let (one, two) = if sync {
-                    let one = self.dds1.tick(shape, inc1, &ratios, morph, cx.bank);
+                    let one = self.dds1.tick(shape, inc1, &ratios, morph, &cx.waves);
                     let inc = modulate(inc2, one.out, cross, linear);
-                    let two =
-                        self.dds2
-                            .tick(p.dds2.wave, inc, width, restart.or(one.wrapped), cx.bank);
+                    let two = self.dds2.tick(
+                        p.dds2.wave,
+                        inc,
+                        width,
+                        restart.or(one.wrapped),
+                        cx.waves.bank,
+                    );
                     (one.out, two)
                 } else {
-                    let two = self.dds2.tick(p.dds2.wave, inc2, width, restart, cx.bank);
+                    let two = self
+                        .dds2
+                        .tick(p.dds2.wave, inc2, width, restart, cx.waves.bank);
                     let inc = modulate(inc1, two, cross, linear);
-                    let one = self.dds1.tick(shape, inc, &ratios, morph, cx.bank);
+                    let one = self.dds1.tick(shape, inc, &ratios, morph, &cx.waves);
                     self.dds2_out = two;
                     (one.out, if sub { self.dds1.sub(inc) } else { two })
                 };
@@ -674,13 +687,14 @@ impl Voice {
                 }
                 self.lfo1_out = l;
 
-                let mut x = (one + l * audio1) * gain1 + (two * dds2_gain + l * audio2) * gain2;
+                let mut x =
+                    (one + whole * audio1) * gain1 + (two * dds2_gain + whole * audio2) * gain2;
                 if hp_g > 0.0 {
                     x = self.high_pass.tick(x, hp_g);
                 }
                 self.amp += amp_step;
-                let swing = if bipolar { 0.5 + 0.5 * l } else { l };
-                let level = (1.0 + tremolo * (swing - 1.0))
+                let swing = if bipolar { 0.5 + 0.5 * whole } else { whole };
+                let level = (1.0 + tremolo * fade * (swing - 1.0))
                     * (1.0 + l * lfo_to_level + self.dds2_out * dds2_to_level).max(0.0);
                 out.input[index][lane] = x;
                 out.coefficient[index][lane] = g;

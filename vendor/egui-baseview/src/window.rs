@@ -533,6 +533,31 @@ where
                     self.pointer_pos_in_points = None;
                     self.egui_input.events.push(egui::Event::PointerGone);
                 }
+                baseview::MouseEvent::DragEntered { data, .. }
+                | baseview::MouseEvent::DragMoved { data, .. } => {
+                    self.egui_input.hovered_files = files(data)
+                        .map(|path| egui::HoveredFile {
+                            path: Some(path),
+                            ..Default::default()
+                        })
+                        .collect();
+                    if !self.egui_input.hovered_files.is_empty() {
+                        return EventStatus::AcceptDrop(baseview::DropEffect::Copy);
+                    }
+                }
+                baseview::MouseEvent::DragLeft => self.egui_input.hovered_files.clear(),
+                baseview::MouseEvent::DragDropped { data, .. } => {
+                    self.egui_input.hovered_files.clear();
+                    self.egui_input
+                        .dropped_files
+                        .extend(files(data).map(|path| egui::DroppedFile {
+                            path: Some(path),
+                            ..Default::default()
+                        }));
+                    if !self.egui_input.dropped_files.is_empty() {
+                        return EventStatus::AcceptDrop(baseview::DropEffect::Copy);
+                    }
+                }
                 _ => {}
             },
             baseview::Event::Keyboard(event) => {
@@ -639,6 +664,15 @@ where
 
         EventStatus::Captured
     }
+}
+
+/// The files being dragged or dropped.
+fn files(data: &baseview::DropData) -> impl Iterator<Item = std::path::PathBuf> {
+    match data {
+        baseview::DropData::Files(files) => files.clone(),
+        baseview::DropData::None => Vec::new(),
+    }
+    .into_iter()
 }
 
 fn is_cut_command(modifiers: egui::Modifiers, keycode: keyboard_types::Code) -> bool {

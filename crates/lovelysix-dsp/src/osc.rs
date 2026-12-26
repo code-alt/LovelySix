@@ -6,7 +6,7 @@
 
 use crate::blep::{self, EdgeBuffer};
 use crate::math::Rng;
-use crate::wavetable::{self, Table, WaveBank, WAVE_COUNT};
+use crate::wavetable::{self, Table, WaveBank, Waves, WAVE_COUNT};
 
 /// One centre oscillator and six sisters, padded to eight lanes so the loops vectorise.
 pub const LANES: usize = 8;
@@ -30,6 +30,8 @@ pub enum Dds1Wave {
     Noise,
     /// One of the sixteen wave slots, or a blend of two neighbours.
     Wave,
+    /// The wave the player brought along.
+    User,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -125,7 +127,7 @@ impl Dds1 {
         inc: f32,
         ratios: &[f32; LANES],
         morph: f32,
-        bank: &WaveBank,
+        waves: &Waves,
     ) -> Dds1Out {
         let inc = inc.clamp(-MAX_INC, MAX_INC);
         let before = self.phase[0];
@@ -141,7 +143,7 @@ impl Dds1 {
                 self.phase[i] = self.phase[i].wrapping_add(to_inc(dt[i]));
             }
             let mut lanes = [0.0f32; LANES];
-            render_lanes(shape.wave, &self.phase, &dt, morph, bank, &mut lanes);
+            render_lanes(shape.wave, &self.phase, &dt, morph, waves, &mut lanes);
             let mut sum = 0.0;
             for i in 0..LANES {
                 sum += lanes[i] * SUPER_GAIN[i];
@@ -150,7 +152,14 @@ impl Dds1 {
         } else {
             self.phase[0] = before.wrapping_add(centre_inc);
             let mut lane = [0.0f32; 1];
-            render_lanes(shape.wave, &[self.phase[0]], &[inc], morph, bank, &mut lane);
+            render_lanes(
+                shape.wave,
+                &[self.phase[0]],
+                &[inc],
+                morph,
+                waves,
+                &mut lane,
+            );
             lane[0]
         };
 
@@ -194,9 +203,10 @@ fn render_lanes<const N: usize>(
     phase: &[u32; N],
     dt: &[f32; N],
     morph: f32,
-    bank: &WaveBank,
+    waves: &Waves,
     out: &mut [f32; N],
 ) {
+    let bank = waves.bank;
     match wave {
         Dds1Wave::Sine => {
             for i in 0..N {
@@ -249,6 +259,12 @@ fn render_lanes<const N: usize>(
                     let d = dt[i].abs().max(1.0e-9);
                     out[i] += 8.0 * d * (wrap_corner(p, 1.0 / d) - wrap_corner(q, 1.0 / d));
                 }
+            }
+        }
+        Dds1Wave::User => {
+            let table = waves.user.table(wavetable::level_for(to_inc(dt[0].abs())));
+            for i in 0..N {
+                out[i] = wavetable::read(table, phase[i]);
             }
         }
         Dds1Wave::Wave | Dds1Wave::Noise => {
@@ -473,12 +489,17 @@ fn slope(wave: Dds2Wave, p: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wavetable::UserWave;
 
     const ONE: [f32; LANES] = [1.0; LANES];
 
     #[test]
     fn dds1_pitch_is_exact() {
         let bank = WaveBank::shared();
+        let waves = Waves {
+            bank: &bank,
+            user: &UserWave::default(),
+        };
         let mut osc = Dds1::new(1);
         osc.reset_phase();
         let shape = Dds1Shape {
@@ -487,7 +508,7 @@ mod tests {
         };
         let wraps = (0..192_000)
             .filter(|_| {
-                osc.tick(shape, 440.0 / 192_000.0, &ONE, 0.0, &bank)
+                osc.tick(shape, 440.0 / 192_000.0, &ONE, 0.0, &waves)
                     .wrapped
                     .is_some()
             })
@@ -499,6 +520,10 @@ mod tests {
     fn both_oscillators_agree() {
         // The look-ahead and after-the-fact edge corrections must give the same wave.
         let bank = WaveBank::shared();
+        let waves = Waves {
+            bank: &bank,
+            user: &UserWave::default(),
+        };
         let inc = 1234.5 / 192_000.0;
         for (a, b) in [
             (Dds1Wave::Saw, Dds2Wave::Saw),
@@ -515,7 +540,7 @@ mod tests {
                     wave: a,
                     stacked: false,
                 };
-                first.push(one.tick(shape, inc, &ONE, 0.0, &bank).out);
+                first.push(one.tick(shape, inc, &ONE, 0.0, &waves).out);
                 second.push(two.tick(b, inc, 0.5, None, &bank));
             }
             for n in 200..1990 {

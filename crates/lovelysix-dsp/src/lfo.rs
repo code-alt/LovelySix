@@ -3,7 +3,7 @@
 use crate::blep;
 use crate::math::{exp2, lerp};
 use crate::params::{Lfo1Params, Lfo1Range, Lfo1Wave};
-use crate::wavetable::{self, WaveBank};
+use crate::wavetable::{self, Waves};
 
 const CYCLE: u64 = 1 << 32;
 
@@ -57,7 +57,7 @@ pub fn lfo1_value(
     step: u64,
     seed: u32,
     morph: f32,
-    bank: &WaveBank,
+    waves: &Waves,
 ) -> f32 {
     let phase = pos as u32;
     let p = (phase >> 8) as f32 * (1.0 / 16_777_216.0);
@@ -76,7 +76,7 @@ pub fn lfo1_value(
             let q = if p >= 0.75 { p - 0.75 } else { p + 0.25 };
             1.0 - 4.0 * (q - 0.5).abs()
         }
-        Lfo1Wave::Sine => wavetable::read(bank.sine(), phase),
+        Lfo1Wave::Sine => wavetable::read(waves.bank.sine(), phase),
         Lfo1Wave::Saw => 1.0 - p + edge(p),
         Lfo1Wave::Square => {
             let q = if p >= 0.5 { p - 0.5 } else { p + 0.5 };
@@ -87,9 +87,13 @@ pub fn lfo1_value(
             let m = morph.clamp(0.0, 15.0);
             let slot = m as usize;
             let level = wavetable::level_for(step as u32);
-            let a = wavetable::read(bank.table(slot, level), phase);
-            let b = wavetable::read(bank.table(slot + 1, level), phase);
+            let a = wavetable::read(waves.bank.table(slot, level), phase);
+            let b = wavetable::read(waves.bank.table(slot + 1, level), phase);
             lerp(a, b, m - slot as f32)
+        }
+        Lfo1Wave::User => {
+            let level = wavetable::level_for(step as u32);
+            wavetable::read(waves.user.table(level), phase)
         }
     }
 }
@@ -98,6 +102,16 @@ pub fn lfo1_value(
 #[inline(always)]
 pub fn is_bipolar(wave: Lfo1Wave) -> bool {
     !matches!(wave, Lfo1Wave::Saw | Lfo1Wave::Square)
+}
+
+/// How far an LFO has faded in, `age` seconds after the key press.
+#[inline(always)]
+pub fn fade_in(age: f32, delay: f32) -> f32 {
+    if delay < 1.0e-3 {
+        1.0
+    } else {
+        ((age - delay) / (0.05 + 0.4 * delay)).clamp(0.0, 1.0)
+    }
 }
 
 /// LFO 2 for one voice: a triangle with a fade-in after each key press.
@@ -121,11 +135,7 @@ impl Lfo2 {
             self.phase -= 1.0;
         }
         self.age += seconds;
-        let fade = if delay < 1.0e-3 {
-            1.0
-        } else {
-            ((self.age - delay) / (0.05 + 0.4 * delay)).clamp(0.0, 1.0)
-        };
+        let fade = fade_in(self.age, delay);
         let q = if self.phase >= 0.75 {
             self.phase - 0.75
         } else {
@@ -139,6 +149,7 @@ impl Lfo2 {
 mod tests {
     use super::*;
     use crate::params::LayerParams;
+    use crate::wavetable::{UserWave, WaveBank};
 
     #[test]
     fn ranges_reach_their_ends() {
@@ -151,7 +162,11 @@ mod tests {
 
     #[test]
     fn shapes_stay_in_range() {
-        let bank = WaveBank::shared();
+        let (bank, user) = (WaveBank::shared(), UserWave::default());
+        let waves = Waves {
+            bank: &bank,
+            user: &user,
+        };
         let mut p = LayerParams::default().lfo1;
         for (wave, low, high) in [
             (Lfo1Wave::Triangle, -1.0, 1.0),
@@ -164,7 +179,7 @@ mod tests {
             let step = to_step(0.0013);
             let mut pos = 0;
             for _ in 0..5_000 {
-                let x = lfo1_value(&p, pos, step, 7, 0.0, &bank);
+                let x = lfo1_value(&p, pos, step, 7, 0.0, &waves);
                 assert!(x > low - 0.01 && x < high + 0.01, "{wave:?} {x}");
                 pos += step;
             }
@@ -173,14 +188,18 @@ mod tests {
 
     #[test]
     fn shifted_random_is_the_same_sequence_later() {
-        let bank = WaveBank::shared();
+        let (bank, user) = (WaveBank::shared(), UserWave::default());
+        let waves = Waves {
+            bank: &bank,
+            user: &user,
+        };
         let mut p = LayerParams::default().lfo1;
         p.wave = Lfo1Wave::Random;
         let half = CYCLE / 2;
         for i in 0..50u64 {
             let pos = i * CYCLE + CYCLE / 4;
-            let a = lfo1_value(&p, pos + CYCLE, 1, 7, 0.0, &bank);
-            let b = lfo1_value(&p, pos + half + half, 1, 7, 0.0, &bank);
+            let a = lfo1_value(&p, pos + CYCLE, 1, 7, 0.0, &waves);
+            let b = lfo1_value(&p, pos + half + half, 1, 7, 0.0, &waves);
             assert_eq!(a, b);
         }
     }

@@ -138,6 +138,8 @@ pub enum Lfo1Wave {
     Random,
     /// The wave slot selected for DDS 1.
     Wave,
+    /// The wave the player brought along.
+    User,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -249,6 +251,8 @@ pub struct Lfo1Params {
     /// Fader position `0..=1`; see [`Lfo1Range`] for what it spans.
     pub rate: f32,
     pub mode: Lfo1Mode,
+    /// Seconds before its modulation fades in after a key press.
+    pub delay: f32,
     /// Phase of the right voice relative to the left, in cycles. With binaural off the same
     /// fader spreads the twelve mono voices across the stereo field.
     pub phase: f32,
@@ -366,6 +370,7 @@ impl Default for LayerParams {
                 range: Lfo1Range::Low,
                 rate: 0.5,
                 mode: Lfo1Mode::Free,
+                delay: 0.0,
                 phase: 0.0,
                 audio: Lfo1Audio::Off,
             },

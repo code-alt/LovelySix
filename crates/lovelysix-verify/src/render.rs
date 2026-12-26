@@ -1,5 +1,6 @@
 //! Offline rendering helpers.
 
+use lovelysix_dsp::wavetable::UserWave;
 use lovelysix_dsp::{LayerParams, NoteId, Oversampling, SynthLayer, Transport};
 use std::path::Path;
 
@@ -43,8 +44,15 @@ impl Stereo {
     }
 }
 
+/// Stands in for an imported waveform: sixteen steps with hard edges, about as rough as they come.
+pub fn stepped_wave() -> Box<UserWave> {
+    let step = |i: usize| ((i / 256 * 7 + 3) % 16) as f32 / 7.5 - 1.0;
+    Box::new(UserWave::new(&(0..4_096).map(step).collect::<Vec<_>>()))
+}
+
 pub fn layer(p: &LayerParams, os: Oversampling) -> SynthLayer {
     let mut s = SynthLayer::new(RATE, 6);
+    drop(s.set_user_wave(stepped_wave()));
     s.set_oversampling(os);
     s.set_params(p);
     s.snap_params();

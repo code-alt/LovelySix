@@ -342,6 +342,26 @@ fn performance() -> Vec<Outcome> {
         ),
     ));
 
+    // LFO 1 has a delay of its own.
+    let mut p = tone();
+    p.lfo1.rate = 0.69;
+    p.lfo1.delay = 0.5;
+    p.vca.lfo1 = 1.0;
+    let x = chord(&p, OS, &[96], 2.0, 0.0);
+    let (before, after) = (
+        ripple(window(&x.left, 0.1, 0.48)),
+        ripple(window(&x.left, 1.2, 2.0)),
+    );
+    out.push(outcome(
+        "LFO 1 fades in after its delay",
+        before < 0.02 && after > 0.85,
+        format!(
+            "tremolo depth {:.0}% then {:.0}%",
+            100.0 * before,
+            100.0 * after
+        ),
+    ));
+
     // Bend, per-note tuning and MPE, all measured as pitch.
     let mut p = tone();
     p.bend.range = 7.0;

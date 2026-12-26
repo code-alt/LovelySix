@@ -15,7 +15,7 @@ use crate::oversample::{Decimator, Oversampling, MAX_FACTOR};
 use crate::params::{Ctl, Frame, LayerParams, Lfo1Range, Smoother, VoiceMode, CTL_COUNT};
 use crate::seq::{division_at, Pattern, SeqArp, SeqEvent, Transport, DIVISIONS, SEQ_CHANNEL};
 use crate::voice::{Context, Expression, LaneBlock, Start, Voice};
-use crate::wavetable::WaveBank;
+use crate::wavetable::{UserWave, WaveBank, Waves};
 use crate::BLOCK;
 
 /// Headroom for six stacked notes per channel.
@@ -78,6 +78,7 @@ pub struct SynthLayer {
     frames: [Frame; BLOCK],
     routing: Routing,
     bank: Arc<WaveBank>,
+    user_wave: Box<UserWave>,
     voices: [Voice; VOICES],
     alloc: Allocator,
     expression: [Expression; VOICES],
@@ -128,6 +129,7 @@ impl SynthLayer {
             frames: [[0.0; CTL_COUNT]; BLOCK],
             routing: Routing::default(),
             bank: WaveBank::shared(),
+            user_wave: Box::default(),
             voices: std::array::from_fn(|i| Voice::new(i, seed, rate)),
             alloc: Allocator::new(params.voice.binaural, params.voice.double),
             expression: [Expression::default(); VOICES],
@@ -172,6 +174,20 @@ impl SynthLayer {
     /// Uses a pattern owned elsewhere. Drops the old one, so call this while setting up.
     pub fn set_pattern(&mut self, pattern: Arc<Pattern>) {
         self.pattern = pattern;
+    }
+
+    /// Swaps the wave behind the USER position and hands back the old one, so that somebody who may
+    /// free memory can do it.
+    #[must_use = "dropping the old wave frees memory"]
+    pub fn set_user_wave(&mut self, wave: Box<UserWave>) -> Box<UserWave> {
+        std::mem::replace(&mut self.user_wave, wave)
+    }
+
+    fn waves(&self) -> Waves<'_> {
+        Waves {
+            bank: &self.bank,
+            user: &self.user_wave,
+        }
     }
 
     pub fn set_params(&mut self, params: &LayerParams) {
@@ -297,7 +313,7 @@ impl SynthLayer {
             Some(i) => self.voices[i].lights(),
             None => {
                 let p = &self.params.lfo1;
-                (lfo::lfo1_value(p, self.lfo1, 1, 0, 0.0, &self.bank), 0.0)
+                (lfo::lfo1_value(p, self.lfo1, 1, 0, 0.0, &self.waves()), 0.0)
             }
         };
         Lights {
@@ -691,7 +707,10 @@ impl SynthLayer {
             params: &self.params,
             frames: &self.frames[..n],
             routing: &self.routing,
-            bank: &self.bank,
+            waves: Waves {
+                bank: &self.bank,
+                user: &self.user_wave,
+            },
             rate: self.rate,
             oversampling: factor,
             binaural,

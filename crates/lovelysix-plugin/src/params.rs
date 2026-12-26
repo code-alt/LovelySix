@@ -16,6 +16,7 @@ use lovelysix_dsp::Oversampling;
 use nih_plug::prelude::*;
 
 use crate::sequence::SequenceStore;
+use crate::waves::WaveStore;
 
 /// Declares a switch: a parameter enum, its labels, and the engine value of each position.
 macro_rules! switches {
@@ -58,6 +59,7 @@ switches! {
         Triangle = "TRI" => Self::Triangle,
         Noise = "NOISE" => Self::Noise,
         Wave = "WAVE" => Self::Wave,
+        User = "USER" => Self::User,
     }
     Wave2 => Dds2Wave {
         Sine = "SINE" => Self::Sine,
@@ -256,6 +258,8 @@ pub struct Lfo1Group {
     pub rate: FloatParam,
     #[id = "lfo1_mode"]
     pub mode: EnumParam<LfoMode>,
+    #[id = "lfo1_delay"]
+    pub delay: FloatParam,
     #[id = "lfo1_phase"]
     pub phase: FloatParam,
     #[id = "lfo1_audio"]
@@ -451,6 +455,9 @@ pub struct SynthParams {
 
     #[persist = "sequence"]
     pub sequence: SequenceStore,
+    /// The imported wave behind the USER position of DDS 1.
+    #[persist = "wave"]
+    pub wave: WaveStore,
     /// Name of the loaded preset. Only the interface and state code touch it.
     #[persist = "preset"]
     pub preset_name: Arc<std::sync::RwLock<String>>,
@@ -636,6 +643,7 @@ impl Default for SynthParams {
                 range: EnumParam::new("LFO 1 Range", LfoRange::Low),
                 rate: fader("LFO 1 Rate", init.lfo1.rate),
                 mode: EnumParam::new("LFO 1 Mode", LfoMode::Free),
+                delay: time("LFO 1 Delay", 0.0, 0.0, 5.0),
                 phase: FloatParam::new(
                     "LFO 1 L/R Phase",
                     0.0,
@@ -771,6 +779,7 @@ impl Default for SynthParams {
                 }),
             },
             sequence: SequenceStore::default(),
+            wave: WaveStore::default(),
             preset_name: Arc::new(std::sync::RwLock::new("Init".to_string())),
         }
     }
@@ -840,6 +849,11 @@ impl SynthParams {
         let (l1, l2, f, a) = (&self.lfo1, &self.lfo2, &self.vcf, &self.vca);
         let (e1, e2, q, x) = (&self.env1, &self.env2, &self.seq, &self.fx);
         let voice = &self.voice;
+        // In its WAVE position LFO 1 borrows whichever wave DDS 1 has.
+        let borrowed = match (v.pick(&l1.wave), v.pick(&d1.wave)) {
+            (LfoWave::Wave, Wave1::User) => dsp::Lfo1Wave::User,
+            (wave, _) => wave.into(),
+        };
         LayerParams {
             voice: dsp::VoiceParams {
                 mode: v.pick(&voice.mode).into(),
@@ -874,10 +888,11 @@ impl SynthParams {
                 cross_mod_linear: v.on(&dm.linear),
             },
             lfo1: dsp::Lfo1Params {
-                wave: v.pick(&l1.wave).into(),
+                wave: borrowed,
                 range: v.pick(&l1.range).into(),
                 rate: v.float(&l1.rate),
                 mode: v.pick(&l1.mode).into(),
+                delay: v.float(&l1.delay),
                 phase: v.float(&l1.phase),
                 audio: v.pick(&l1.audio).into(),
             },

@@ -13,7 +13,7 @@ use lovelysix_dsp::{LayerParams, NoteId, Oversampling, SynthLayer, Transport};
 
 use crate::analysis::{alias_db, cents, correlation, db, peak, rms, thd_percent, Spectrum};
 use crate::guard::heap_operations;
-use crate::render::{bench_patch, chord, layer, Stereo, RATE};
+use crate::render::{bench_patch, chord, layer, stepped_wave, Stereo, RATE};
 
 pub struct Outcome {
     pub name: String,
@@ -83,6 +83,7 @@ pub fn random_patch(rng: &mut Rng) -> LayerParams {
             Dds1Wave::Triangle,
             Dds1Wave::Noise,
             Dds1Wave::Wave,
+            Dds1Wave::User,
         ],
     );
     p.dds1.octave = pick(rng, &[-3, -2, -1, 0, 1, 2]);
@@ -148,6 +149,7 @@ pub fn random_patch(rng: &mut Rng) -> LayerParams {
             Lfo1Wave::Square,
             Lfo1Wave::Random,
             Lfo1Wave::Wave,
+            Lfo1Wave::User,
         ],
     );
     p.lfo1.range = pick(rng, &[Lfo1Range::Low, Lfo1Range::Wide, Lfo1Range::Track]);
@@ -328,6 +330,9 @@ fn alias_suppression() -> Vec<Outcome> {
     wave.dds1.wave = Dds1Wave::Wave;
     wave.dds1.morph = 10.0;
 
+    let mut own = bench_patch();
+    own.dds1.wave = Dds1Wave::User;
+
     let mut sync = bench_patch();
     sync.mix = 1.0;
     sync.dds2.mode = Dds2Mode::Sync;
@@ -350,6 +355,7 @@ fn alias_suppression() -> Vec<Outcome> {
     for (name, patch, limits, reference) in [
         ("saw", saw, [-72.0, -80.0], None),
         ("wave slot", wave, [-75.0, -80.0], None),
+        ("imported wave", own, [-75.0, -80.0], None),
         ("hard sync saw", sync, [-60.0, -75.0], Some(naive_sync)),
         ("hard sync sine", sync_sine, [-60.0, -75.0], None),
         ("linear FM", fm, [-55.0, -70.0], Some(naive_fm)),
@@ -555,6 +561,7 @@ fn real_time_safety() -> Vec<Outcome> {
         fill_pattern(&s, &mut rng);
         s.set_mpe(i % 3 == 0);
         let mut buf = Stereo::silence(512);
+        let mut wave = Some(stepped_wave());
         operations += heap_operations(|| {
             for n in 0..14u8 {
                 s.note_on(NoteId::new(0, 40 + 3 * n), 0.8);
@@ -563,6 +570,8 @@ fn real_time_safety() -> Vec<Outcome> {
                 s.process(&mut buf.left, &mut buf.right, &Transport::default());
                 if n == 7 {
                     s.change_patch();
+                    let new = std::mem::take(&mut wave);
+                    wave = new.map(|w| s.set_user_wave(w));
                     s.set_params(&next);
                     s.sustain(true);
                 }

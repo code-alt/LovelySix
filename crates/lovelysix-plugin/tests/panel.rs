@@ -1,13 +1,13 @@
 //! Draws the panel without a window, saves pictures of it, and operates every control.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use egui_baseview::egui::{
     epaint::{ClippedPrimitive, Primitive},
-    pos2, vec2, Color32, Context, Event, Id, ImageData, Modifiers, MouseWheelUnit, PointerButton,
-    Pos2, RawInput, Rect, TextureId,
+    pos2, vec2, Color32, Context, DroppedFile, Event, Id, ImageData, Modifiers, MouseWheelUnit,
+    PointerButton, Pos2, RawInput, Rect, TextureId,
 };
 use lovelysix_plugin::editor::{draw, Panel, HEIGHT, WIDTH};
 use lovelysix_plugin::params::SynthParams;
@@ -53,6 +53,20 @@ impl GuiContext for Host {
     }
 }
 
+/// Keeps whatever the player really has out of the tests, and the tests out of there.
+fn scratch() -> &'static Path {
+    static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+    FOLDER.get_or_init(|| {
+        let folder = std::env::temp_dir().join("lovelysix-panel-test");
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("presets")).unwrap();
+        std::env::set_var("LOVELYSIX_SETTINGS", folder.join("settings"));
+        std::env::set_var("LOVELYSIX_PRESETS", folder.join("presets"));
+        std::env::set_var("LOVELYSIX_WAVES", folder.join("waveforms"));
+        folder
+    })
+}
+
 struct Atlas {
     size: [usize; 2],
     pixels: Vec<Color32>,
@@ -72,6 +86,7 @@ struct Rig {
 
 impl Rig {
     fn new(api: PluginApi, scale: f32) -> Self {
+        scratch();
         let params = Arc::new(SynthParams::default());
         let shared = Arc::new(Shared::default());
         let mut rig = Self {
@@ -89,17 +104,16 @@ impl Rig {
             atlas: HashMap::new(),
             shapes: Vec::new(),
         };
-        // Sizes that a test tries out are nobody's preference.
-        std::env::set_var(
-            "LOVELYSIX_SETTINGS",
-            std::env::temp_dir().join("lovelysix-panel-test-settings"),
-        );
         rig.frame(vec![]);
         rig.frame(vec![]);
         rig
     }
 
     fn frame(&mut self, events: Vec<Event>) {
+        self.frame_with(events, vec![]);
+    }
+
+    fn frame_with(&mut self, events: Vec<Event>, dropped_files: Vec<DroppedFile>) {
         self.time += 1.0 / 60.0;
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(
@@ -109,6 +123,7 @@ impl Rig {
             time: Some(self.time),
             focused: true,
             events,
+            dropped_files,
             ..Default::default()
         };
         input
@@ -447,9 +462,7 @@ fn steps_can_be_edited() {
 
 #[test]
 fn a_long_list_of_own_presets_scrolls() {
-    let folder = std::env::temp_dir().join("lovelysix-panel-test");
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = scratch().join("presets");
     for i in 0..120 {
         let name = if i == 2 {
             "Own 002 with a name as long as they come".to_string()
@@ -460,12 +473,6 @@ fn a_long_list_of_own_presets_scrolls() {
         std::fs::write(folder.join(format!("{i:03}.json")), preset.to_json()).unwrap();
     }
     let mut rig = Rig::new(PluginApi::Clap, 2.0);
-    // SAFETY: Windows keeps its environment behind a lock, and no other test minds which presets
-    // there are.
-    #[allow(unused_unsafe)]
-    unsafe {
-        std::env::set_var("LOVELYSIX_PRESETS", &folder)
-    };
     let list = rig.rect(Id::new("preset")).unwrap().center();
     rig.click(list);
     let first = preset::FACTORY.len();
@@ -491,7 +498,89 @@ fn a_long_list_of_own_presets_scrolls() {
     rig.click(last);
     let name = rig.params.preset_name.read().unwrap().clone();
     assert_eq!(name, "Own 119");
-    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn dropped_waveforms_can_be_played_and_missing_ones_are_named() {
+    let mut rig = Rig::new(PluginApi::Vst3, 2.0);
+    let source = scratch()
+        .join("source")
+        .join("Hand Drawn")
+        .join("waveforms");
+    std::fs::create_dir_all(&source).unwrap();
+    for i in 1..=20usize {
+        let point = |n: usize| {
+            let x = n as f32 / 4_096.0 * std::f32::consts::TAU;
+            let y = (x + (i as f32 * x).sin() * 0.7).sin() * 0.6 + (x * i as f32).sin() * 0.3;
+            (y * 32_000.0) as i16
+        };
+        let bytes: Vec<u8> = (0..4_096).flat_map(|n| point(n).to_le_bytes()).collect();
+        std::fs::write(source.join(format!("w{i}_Sketch_XY.ws6")), bytes).unwrap();
+    }
+    let dropped = DroppedFile {
+        path: Some(source.parent().unwrap().to_path_buf()),
+        ..Default::default()
+    };
+    rig.frame_with(vec![], vec![dropped]);
+    // The list opens by itself once everything is in.
+    let first = Id::new(("wave", 0usize));
+    for _ in 0..500 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rig.frame(vec![]);
+        if rig.rect(first).is_some() {
+            break;
+        }
+    }
+    rig.frame(vec![]);
+    rig.save("waves");
+    assert!(rig.rect(Id::new(("wave", 19usize))).is_some());
+
+    // A click plays one in DDS 1 and leaves the list open for the next.
+    rig.changes();
+    let third = rig.rect(Id::new(("wave", 2usize))).unwrap().center();
+    rig.click(third);
+    let wave = rig.params.wave.0.chosen().expect("no wave chosen");
+    assert_eq!(wave.name, "03 Sketch");
+    let changes = rig.changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].0, rig.params.dds1.wave.as_ptr());
+    assert_eq!(changes[0].1, 1.0);
+    assert!(rig.params.wave.0.take().is_some());
+    assert!(rig.rect(first).is_some());
+
+    // One imported patch finds its waveform, the other does not.
+    let folder = scratch().join("presets").join("Imported");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (name, id) in [("A1 Here", wave.id.as_str()), ("A2 Gone", "0123")] {
+        let mut patch = Preset::new(&name[3..]);
+        patch.params.insert("dds1_wave".into(), "USER".into());
+        patch.wave = Some(preset::WaveRef {
+            name: "Some Wave".to_string(),
+            id: id.to_string(),
+        });
+        std::fs::write(folder.join(format!("{name}.json")), patch.to_json()).unwrap();
+    }
+    let mut rig = Rig::new(PluginApi::Vst3, 1.0);
+    let list = rig.rect(Id::new("preset")).unwrap().center();
+    rig.click(list);
+    let tab = rig.rect(Id::new(("tab", 2usize))).unwrap().center();
+    rig.click(tab);
+    let count = rig.panel.preset_count();
+    let entry = |rig: &Rig, i: usize| rig.rect(Id::new(("load", i))).unwrap().center();
+    let gone = entry(&rig, count - 1);
+    rig.click(gone);
+    assert!(rig.changes().is_empty(), "loaded without its waveform");
+    assert!(rig.params.wave.0.chosen().is_none());
+    rig.save("missing_wave");
+    let here = entry(&rig, count - 2);
+    rig.click(here);
+    assert_eq!(rig.params.wave.0.chosen().unwrap().id, wave.id);
+    assert_eq!(*rig.params.preset_name.read().unwrap(), "Here");
+    // A preset without a waveform takes it away again.
+    rig.frame(vec![]);
+    let next = pos2(247.0, 28.0);
+    rig.click(next);
+    assert!(rig.params.wave.0.chosen().is_none());
 }
 
 #[test]

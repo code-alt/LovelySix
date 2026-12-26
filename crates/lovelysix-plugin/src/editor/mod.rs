@@ -14,15 +14,19 @@ use lovelysix_dsp::seq::{division_at, Step, DIVISIONS, STEPS};
 use lovelysix_dsp::wavetable::{self, WaveBank, WAVE_NAMES};
 use nih_plug::prelude::*;
 
+use crate::import::Job;
 use crate::keyboard::Keyboard;
 use crate::params::{hertz_text, seconds_text, LfoRange, Super, SynthParams, Wave1};
 use crate::preset::{self, Preset};
 use crate::shared::Shared;
+use crate::waves::{Library, Wave};
 use crate::window::{PanelEditor, Remembered, Sizing, LARGEST, SMALLEST};
 
+mod list;
 pub mod theme;
 pub mod widgets;
 
+use list::Tab;
 use theme::*;
 use widgets::{lamp, plate, Kit, Readout};
 
@@ -78,6 +82,12 @@ pub struct Panel {
     bank: Arc<WaveBank>,
     factory: Vec<Preset>,
     user: Vec<Preset>,
+    imported: Vec<Preset>,
+    /// Every waveform the player has imported.
+    library: Library,
+    /// Files on their way in, and how the last ones did: a text, and whether all went well.
+    job: Option<Job>,
+    outcome: Option<(String, bool)>,
     overlay: Overlay,
     /// Text shown in the header until a time.
     message: Option<(String, f64)>,
@@ -86,10 +96,11 @@ pub struct Panel {
     typed: [Option<u8>; KEYS.len()],
     pub(crate) keyboard: Keyboard,
     pub sizing: Sizing,
-    /// The preset list shows the user's own presets instead of the factory banks.
-    own: bool,
-    /// Entries the user's presets are scrolled by.
+    /// What the list shows, and the columns it is scrolled by.
+    tab: Tab,
     scroll: usize,
+    /// The preset loaded last. Names alone may occur twice.
+    at: usize,
     clicked: Option<u8>,
     pitch: f32,
     wheel: f32,
@@ -105,14 +116,19 @@ impl Panel {
             bank: WaveBank::shared(),
             factory: preset::factory(),
             user: preset::user(),
+            imported: preset::imported(),
+            library: Library::open(),
+            job: None,
+            outcome: None,
             overlay: Overlay::None,
             message: None,
             octave: 4,
             typed: [None; KEYS.len()],
             keyboard: Keyboard::default(),
             sizing: Sizing::default(),
-            own: false,
+            tab: Tab::Factory,
             scroll: 0,
+            at: 0,
             clicked: None,
             pitch: 0.0,
             wheel: 0.0,
@@ -132,33 +148,138 @@ impl Panel {
     }
 
     fn presets(&self) -> impl Iterator<Item = &Preset> {
-        self.factory.iter().chain(&self.user)
+        self.factory.iter().chain(&self.user).chain(&self.imported)
+    }
+
+    pub fn preset_count(&self) -> usize {
+        self.presets().count()
+    }
+
+    /// Which preset is loaded, if it is one of the list.
+    fn position(&self) -> Option<usize> {
+        let name = self.preset_name();
+        let last = self.presets().nth(self.at);
+        if last.is_some_and(|p| p.name == name) {
+            return Some(self.at);
+        }
+        self.presets().position(|p| p.name == name)
+    }
+
+    /// Whether a preset plays a waveform that is not here.
+    fn lacks_wave(&self, preset: &Preset) -> bool {
+        let wave = preset.wave.as_ref();
+        wave.is_some_and(|w| self.library.find(&w.id).is_none())
     }
 
     fn load(&self, preset: &Preset, setter: &ParamSetter) {
         // First of all, so the old sound is gone before its settings start to change.
         self.shared.new_patch.store(true, Relaxed);
-        preset.load(&self.params, setter.raw_context);
+        let wave = preset.wave.as_ref().and_then(|w| self.library.find(&w.id));
+        preset.load(&self.params, wave.cloned(), setter.raw_context);
     }
 
-    /// Loads the preset `by` places further on, wrapping around.
-    fn browse(&self, by: isize, setter: &ParamSetter) {
-        let name = self.preset_name();
-        let count = self.factory.len() + self.user.len();
-        if count == 0 {
-            return;
-        }
-        let next = match self.presets().position(|p| p.name == name) {
-            Some(i) => (i as isize + by).rem_euclid(count as isize) as usize,
-            None if by > 0 => 0,
-            None => count - 1,
+    /// Loads a preset of the list. Refuses, and says so, if its waveform is missing.
+    fn load_at(&mut self, index: usize, setter: &ParamSetter) -> bool {
+        let Some(preset) = self.presets().nth(index) else {
+            return false;
         };
-        if let Some(preset) = self.presets().nth(next) {
-            self.load(preset, setter);
+        if let Some(wave) = preset.wave.as_ref().filter(|_| self.lacks_wave(preset)) {
+            let text = format!(
+                "{} plays the waveform \"{}\", which is not in your library. Import it first.",
+                preset.name, wave.name
+            );
+            self.outcome = Some((text, false));
+            return false;
+        }
+        self.load(preset, setter);
+        self.at = index;
+        true
+    }
+
+    /// Loads the preset `by` places further on, wrapping around and skipping silent ones.
+    fn browse(&mut self, by: isize, setter: &ParamSetter) {
+        let count = self.presets().count();
+        let mut next = match self.position() {
+            Some(i) => i,
+            None if by > 0 => count.saturating_sub(1),
+            None => 0,
+        };
+        for _ in 0..count {
+            next = (next as isize + by).rem_euclid(count as isize) as usize;
+            if self
+                .presets()
+                .nth(next)
+                .is_some_and(|p| !self.lacks_wave(p))
+            {
+                self.load_at(next, setter);
+                return;
+            }
+        }
+    }
+
+    /// The imported wave, if DDS 1 plays it.
+    fn playing_wave(&self) -> Option<Arc<Wave>> {
+        let on = self.params.dds1.wave.value() == Wave1::User;
+        self.params.wave.0.chosen().filter(|_| on)
+    }
+
+    /// Puts a wave of the library into DDS 1.
+    fn load_wave(&self, index: usize, setter: &ParamSetter) {
+        self.params
+            .wave
+            .0
+            .choose(self.library.waves.get(index).cloned());
+        let wave = &self.params.dds1.wave;
+        if wave.value() != Wave1::User {
+            setter.begin_set_parameter(wave);
+            setter.set_parameter(wave, Wave1::User);
+            setter.end_set_parameter(wave);
+        }
+    }
+
+    /// Reads the presets and waveforms again, in case files came or went.
+    fn refresh(&mut self) {
+        self.user = preset::user();
+        self.imported = preset::imported();
+        self.library = Library::open();
+    }
+
+    fn open_list(&mut self, tab: Tab) {
+        self.refresh();
+        self.scroll = 0;
+        self.tab = tab;
+        self.overlay = Overlay::Browse;
+    }
+
+    /// Takes files that were dropped on the panel and looks after those on their way in.
+    fn follow_imports(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        let paths: Vec<_> = dropped.into_iter().filter_map(|f| f.path).collect();
+        if !paths.is_empty() && self.job.is_none() {
+            self.job = Some(Job::files(paths));
+            self.outcome = None;
+            self.open_list(Tab::Imported);
+        }
+        if self.job.as_ref().is_some_and(Job::is_finished) {
+            let report = self.job.take().and_then(Job::finish);
+            if let Some(report) = report {
+                self.outcome = Some((report.text(), report.is_clean()));
+                let tab = match report.patches + report.waiting {
+                    0 => Tab::Waves,
+                    _ => Tab::Imported,
+                };
+                self.open_list(tab);
+            }
         }
     }
 
     fn save(&mut self, name: &str, now: f64) {
+        // A project may have brought a wave along that this computer does not have yet.
+        if let Some(wave) = self.playing_wave() {
+            if self.library.find(&wave.id).is_none() {
+                let _ = self.library.add((*wave).clone());
+            }
+        }
         let result = preset::save(&Preset::capture(&self.params, name.trim()));
         let text = match result {
             Ok(_) => {
@@ -206,6 +327,7 @@ pub fn open(panel: Panel) -> Option<Box<dyn Editor>> {
 
 /// Draws one frame and handles its input.
 pub fn draw(ctx: &egui::Context, setter: &ParamSetter, panel: &mut Panel) {
+    panel.follow_imports(ctx);
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(CHASSIS))
         .show(ctx, |ui| {
@@ -220,7 +342,7 @@ pub fn draw(ctx: &egui::Context, setter: &ParamSetter, panel: &mut Panel) {
             // Four rows of plates between the header and the bottom edge.
             const GAP: f32 = 5.0;
             let mut row = Row::new(8.0, 56.0, 210.0, GAP);
-            lfo1(&mut kit, p, panel, row.next(206.0));
+            lfo1(&mut kit, p, panel, row.next(239.0));
             dds_mod(&mut kit, p, row.next(262.0));
             dds1(&mut kit, p, panel, row.next(212.0));
             dds2(&mut kit, p, row.next(236.0));
@@ -248,11 +370,30 @@ pub fn draw(ctx: &egui::Context, setter: &ParamSetter, panel: &mut Panel) {
 
             match std::mem::take(&mut panel.overlay) {
                 Overlay::None => {}
-                Overlay::Browse => browser(ui, setter, panel),
+                Overlay::Browse => list::browser(ui, setter, panel),
                 Overlay::Save { name, shown } => save_box(ui, panel, name, shown),
+            }
+            if ui.input(|i| !i.raw.hovered_files.is_empty()) {
+                landing(ui);
             }
             keyboard_input(ui, setter, panel);
         });
+}
+
+/// Shows that files held over the panel may be dropped.
+fn landing(ui: &Ui) {
+    let all = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH as f32, HEIGHT as f32));
+    let painter = ui.painter();
+    painter.rect_filled(all, 0.0, Color32::from_black_alpha(170));
+    painter.rect_stroke(all.shrink(10.0), 8.0, pen(2.0, CORAL), StrokeKind::Inside);
+    label(
+        painter,
+        all.center(),
+        Align2::CENTER_CENTER,
+        "Drop to import waveforms and patches",
+        24.0,
+        INK,
+    );
 }
 
 /// The corner that resizes the window. The app's window has a frame for that.
@@ -376,6 +517,7 @@ fn lfo1(kit: &mut Kit, p: &SynthParams, panel: &Panel, r: Rect) {
         }
     };
     kit.slider(&q.rate, c.next(FADER), "RATE", TEAL, Some(text));
+    kit.slider(&q.delay, c.next(FADER), "DELAY", TEAL, None);
     let name = if p.voice.binaural.value() {
         "LR PH"
     } else {
@@ -416,7 +558,7 @@ fn dds_mod(kit: &mut Kit, p: &SynthParams, r: Rect) {
     kit.toggle(&q.linear, button, "LINEAR", CORAL);
 }
 
-fn dds1(kit: &mut Kit, p: &SynthParams, panel: &Panel, r: Rect) {
+fn dds1(kit: &mut Kit, p: &SynthParams, panel: &mut Panel, r: Rect) {
     let mut c = Columns::new(plate(kit.painter(), r, "DDS 1", CORAL));
     let q = &p.dds1;
     let a = c.next(62.0);
@@ -434,20 +576,41 @@ fn dds1(kit: &mut Kit, p: &SynthParams, panel: &Panel, r: Rect) {
         b.min + vec2(0.0, h + 14.0),
         pos2(b.right() - 4.0, b.bottom() - 4.0),
     );
-    scope(kit, p, panel, view);
+    if scope(kit, p, panel, view) {
+        panel.open_list(Tab::Waves);
+    }
     c.next(4.0);
     let morph = q.morph.value();
     let slot = (morph.round() as usize).min(WAVE_NAMES.len() - 1);
-    let text = format!("{:.2} {}", morph + 1.0, WAVE_NAMES[slot]);
+    let text = match q.wave.value() {
+        Wave1::User => "For the built-in waves".to_string(),
+        _ => format!("{:.2} {}", morph + 1.0, WAVE_NAMES[slot]),
+    };
     kit.slider(&q.morph, c.next(35.0), "SLOT", CORAL, Some(text));
     kit.slider(&q.detune, c.next(42.0), "DETUNE", CORAL, None);
 }
 
-/// Draws one cycle of the wave DDS 1 is set to.
-fn scope(kit: &Kit, p: &SynthParams, panel: &Panel, r: Rect) {
+/// Draws one cycle of the wave DDS 1 is set to. Returns whether it was clicked.
+fn scope(kit: &mut Kit, p: &SynthParams, panel: &Panel, r: Rect) -> bool {
+    let q = &p.dds1;
+    let user = panel.params.wave.0.chosen();
+    let response = kit.ui.interact(r, Id::new("scope"), Sense::click());
+    if response.hovered() {
+        let value = match (q.wave.value(), &user) {
+            (Wave1::User, Some(wave)) => wave.name.clone(),
+            (Wave1::User, None) => "Click to choose one".to_string(),
+            _ => "Click for your own".to_string(),
+        };
+        kit.readout = Some(Readout {
+            name: "WAVEFORM".to_string(),
+            value,
+        });
+    }
     let painter = kit.painter();
     painter.rect_filled(r, 3.0, SCREEN);
-    let q = &p.dds1;
+    if response.hovered() {
+        painter.rect_stroke(r, 3.0, pen(1.0, CORAL), StrokeKind::Inside);
+    }
     let morph = q.morph.value().clamp(0.0, 15.0);
     let slot = morph as usize;
     let value = |x: f32| -> f32 {
@@ -463,6 +626,10 @@ fn scope(kit: &Kit, p: &SynthParams, panel: &Panel, r: Rect) {
                 let b = wavetable::read(panel.bank.table((slot + 1).min(15), 0), phase);
                 a + (b - a) * (morph - slot as f32)
             }
+            Wave1::User => match &user {
+                Some(wave) => wave.at(x),
+                None => wavetable::read(panel.bank.sine(), phase),
+            },
         }
     };
     let inner = r.shrink(4.0);
@@ -486,6 +653,7 @@ fn scope(kit: &Kit, p: &SynthParams, panel: &Panel, r: Rect) {
         painter.add(Shape::line(line(0.90), shade));
     }
     painter.add(Shape::line(line(0.0), pen(1.4, CORAL)));
+    response.clicked()
 }
 
 fn dds2(kit: &mut Kit, p: &SynthParams, r: Rect) {
@@ -511,19 +679,19 @@ fn dds2(kit: &mut Kit, p: &SynthParams, r: Rect) {
 fn vcf(kit: &mut Kit, p: &SynthParams, r: Rect) {
     let mut c = Columns::new(plate(kit.painter(), r, "FILTER", AMBER));
     let q = &p.vcf;
-    let a = c.next(74.0);
-    let h = kit.switch(&q.hpf_mode, a.min, 68.0, "HIGH-PASS", AMBER);
-    kit.switch(&q.drive, a.min + vec2(0.0, h + 8.0), 68.0, "DRIVE", AMBER);
-    kit.slider(&q.hpf, c.next(FADER), "HPF", AMBER, None);
-    c.next(8.0);
-    kit.slider(&q.cutoff, c.next(FADER + 4.0), "FREQ", AMBER, None);
-    kit.slider(&q.resonance, c.next(FADER + 4.0), "RES", AMBER, None);
-    c.next(8.0);
-    kit.slider(&q.env, c.next(FADER), "ENV", AMBER, None);
-    kit.slider(&q.lfo1, c.next(FADER), "LFO 1", AMBER, None);
-    kit.slider(&q.dds2, c.next(FADER), "DDS 2", AMBER, None);
-    c.next(8.0);
-    let b = c.next(60.0);
+    let a = c.next(70.0);
+    let h = kit.switch(&q.hpf_mode, a.min, 66.0, "HIGH-PASS", AMBER);
+    kit.switch(&q.drive, a.min + vec2(0.0, h + 8.0), 66.0, "DRIVE", AMBER);
+    kit.slider(&q.hpf, c.next(FADER - 2.0), "HPF", AMBER, None);
+    c.next(3.0);
+    kit.slider(&q.cutoff, c.next(FADER + 1.0), "FREQ", AMBER, None);
+    kit.slider(&q.resonance, c.next(FADER + 1.0), "RES", AMBER, None);
+    c.next(3.0);
+    kit.slider(&q.env, c.next(FADER - 2.0), "ENV", AMBER, None);
+    kit.slider(&q.lfo1, c.next(FADER - 2.0), "LFO 1", AMBER, None);
+    kit.slider(&q.dds2, c.next(FADER - 2.0), "DDS 2", AMBER, None);
+    c.next(4.0);
+    let b = c.next(58.0);
     let h = kit.switch(&q.env_source, b.min, 58.0, "ENV FROM", AMBER);
     kit.switch(&q.key, b.min + vec2(0.0, h + 8.0), 58.0, "KEY TRACK", AMBER);
 }
@@ -1180,17 +1348,22 @@ fn screen(kit: &mut Kit, panel: &mut Panel, readout: Option<Readout>) {
     let response = kit.ui.interact(left, Id::new("preset"), Sense::click());
     let name = panel.preset_name();
     if response.clicked() {
-        panel.user = preset::user();
-        panel.overlay = Overlay::Browse;
-        panel.own = panel.user.iter().any(|p| p.name == name);
+        panel.outcome = None;
+        panel.open_list(Tab::Factory);
+        let found = panel.position();
+        panel.tab = found.map_or(Tab::Factory, |i| panel.tab_of(i));
     }
-    let found = panel.presets().position(|p| p.name == name);
-    let small = match found {
-        Some(i) if i < panel.factory.len() => {
+    let found = panel.position();
+    let small = match found.map(|i| (i, panel.tab_of(i))) {
+        Some((i, Tab::Factory)) => {
             let kind = panel.factory[i].category.to_uppercase();
             format!("{}  {kind}", place(i))
         }
-        Some(_) => "YOURS".to_string(),
+        Some((_, Tab::Yours)) => "YOURS".to_string(),
+        Some((i, _)) => {
+            let place = panel.presets().nth(i).map(|p| p.place.clone());
+            format!("{}  IMPORTED", place.unwrap_or_default())
+        }
         None => "PRESET".to_string(),
     };
     let ink = if response.hovered() {
@@ -1275,131 +1448,6 @@ fn curtain(ui: &Ui, window: Rect) -> bool {
 fn place(index: usize) -> String {
     let bank = (b'A' + (index / BANK) as u8) as char;
     format!("{bank}{:02}", index % BANK + 1)
-}
-
-/// The preset list: every factory bank side by side, or the user's own presets.
-fn browser(ui: &Ui, setter: &ParamSetter, panel: &mut Panel) {
-    const COLUMNS: usize = 6;
-    const COLUMN: f32 = 214.0;
-    const ROW: f32 = 26.0;
-    let size = vec2(
-        COLUMN * COLUMNS as f32 + 24.0,
-        ROW * BANK as f32 + 24.0 + 86.0,
-    );
-    let window = Rect::from_min_size(pos2(12.0, 54.0), size);
-    let mut open = !curtain(ui, window);
-    let painter = ui.painter();
-    let origin = window.min + vec2(12.0, 10.0);
-
-    let tabs = [("FACTORY", AMBER, false), ("YOURS", TEAL, true)];
-    for (i, (name, color, own)) in tabs.into_iter().enumerate() {
-        let r = Rect::from_min_size(origin + vec2(86.0 * i as f32, 0.0), vec2(80.0, 21.0));
-        let response = ui.interact(r, Id::new(("tab", i)), Sense::click());
-        if response.clicked() {
-            panel.own = own;
-        }
-        let lit = panel.own == own;
-        widgets::button(painter, r, name, color, lit, response.hovered());
-    }
-
-    let split = panel.factory.len();
-    let room = COLUMNS * BANK;
-    let (first, count) = if panel.own {
-        // More than fit are reached with the wheel, a column at a time.
-        let hidden = panel.user.len().saturating_sub(room).div_ceil(BANK) * BANK;
-        if hidden > 0 {
-            let wheel = ui.input(|i| i.raw_scroll_delta.y);
-            if wheel < 0.0 {
-                panel.scroll += BANK;
-            } else if wheel > 0.0 {
-                panel.scroll = panel.scroll.saturating_sub(BANK);
-            }
-            let at = pos2(window.right() - 14.0, origin.y + 10.0);
-            let text = "WHEEL FOR MORE";
-            label(painter, at, Align2::RIGHT_CENTER, text, 10.5, FAINT);
-        }
-        panel.scroll = panel.scroll.min(hidden);
-        (split + panel.scroll, panel.user.len() - panel.scroll)
-    } else {
-        (0, split)
-    };
-
-    let top = origin.y + 30.0;
-    if panel.own && panel.user.is_empty() {
-        let at = pos2(origin.x + 6.0, top + 24.0);
-        let text = "SAVE puts your own sounds here.";
-        label(painter, at, Align2::LEFT_TOP, text, 13.0, FAINT);
-    }
-    if !panel.own {
-        for bank in 0..split.div_ceil(BANK).min(COLUMNS) {
-            let at = pos2(origin.x + COLUMN * bank as f32 + 6.0, top);
-            let title = format!("BANK {}", (b'A' + bank as u8) as char);
-            spaced(painter, at, Align2::LEFT_TOP, &title, 11.5, 1.2, AMBER);
-        }
-    }
-
-    let current = panel.preset_name();
-    let mut notes = if panel.own {
-        "Click a sound to load it."
-    } else {
-        "Click a sound to load it. Each bank starts with its best."
-    }
-    .to_string();
-    for (i, preset) in panel
-        .presets()
-        .enumerate()
-        .skip(first)
-        .take(count.min(room))
-    {
-        let (column, row) = ((i - first) / BANK, (i - first) % BANK);
-        let min = pos2(
-            origin.x + COLUMN * column as f32,
-            top + 18.0 + ROW * row as f32,
-        );
-        let r = Rect::from_min_size(min, vec2(COLUMN - 8.0, ROW - 2.0));
-        let response = ui.interact(r, Id::new(("load", i)), Sense::click());
-        let chosen = preset.name == current;
-        if response.hovered() || chosen {
-            painter.rect_filled(r, 3.0, if chosen { PLATE_EDGE } else { PLATE });
-        }
-        if response.hovered() && !preset.notes.is_empty() {
-            notes.clone_from(&preset.notes);
-        }
-        let y = r.center().y;
-        let (number, color, kind) = if i < split {
-            let kind = preset.category.to_uppercase();
-            (format!("{:02}", i % BANK + 1), AMBER, kind)
-        } else {
-            // Your own have no category, so their names get the room.
-            (format!("{:02}", i - split + 1), TEAL, String::new())
-        };
-        let left = pos2(r.left() + 6.0, y);
-        let number = label(painter, left, Align2::LEFT_CENTER, &number, 11.0, color);
-        let right = pos2(r.right() - 6.0, y);
-        let kind = label(painter, right, Align2::RIGHT_CENTER, &kind, 9.5, FAINT);
-        let room = Rect::from_min_max(r.min, pos2(kind.left() - 4.0, r.bottom()));
-        label(
-            &painter.with_clip_rect(room),
-            pos2(number.right().max(r.left() + 20.0) + 6.0, y),
-            Align2::LEFT_CENTER,
-            &preset.name,
-            13.0,
-            INK,
-        );
-        if response.clicked() {
-            panel.load(preset, setter);
-            open = false;
-        }
-    }
-    let foot = Rect::from_min_max(
-        pos2(window.left() + 18.0, window.bottom() - 40.0),
-        window.max - vec2(14.0, 6.0),
-    );
-    let galley = painter.layout(notes, egui::FontId::proportional(12.5), INK, foot.width());
-    painter.galley(foot.min, galley, INK);
-    if open {
-        panel.overlay = Overlay::Browse;
-    }
 }
 
 fn save_box(ui: &mut Ui, panel: &mut Panel, mut name: String, shown: bool) {

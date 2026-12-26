@@ -5,15 +5,17 @@
 //! them.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use lovelysix_dsp::matrix::{DEST_NAMES, SOURCE_NAMES};
 use nih_plug::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::params::SynthParams;
+use crate::params::{SynthParams, Wave1};
 use crate::sequence::SequenceData;
+use crate::waves::Wave;
 
 const FORMAT: &str = "lovelysix-preset";
 const SETUP: [&str; 4] = ["volume", "mpe", "quality", "voice_count"];
@@ -25,6 +27,23 @@ pub struct Route {
     pub from: String,
     pub to: String,
     pub amount: f32,
+}
+
+/// The imported wave a preset plays. The wave itself stays in the library.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaveRef {
+    pub name: String,
+    pub id: String,
+}
+
+impl WaveRef {
+    pub fn of(wave: &Wave) -> Self {
+        Self {
+            name: wave.name.clone(),
+            id: wave.id.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -46,6 +65,11 @@ pub struct Preset {
     pub matrix: Vec<Route>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sequence: Option<SequenceData>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wave: Option<WaveRef>,
+    /// Where an imported patch sat on its machine. Kept in the file name.
+    #[serde(skip)]
+    pub place: String,
 }
 
 /// Turns a stored value into a normalized parameter value.
@@ -83,6 +107,23 @@ fn tidy(x: f32) -> f64 {
 }
 
 impl Preset {
+    /// An empty one: every control at its default.
+    pub fn new(name: &str) -> Self {
+        Self {
+            format: FORMAT.to_string(),
+            version: 1,
+            name: name.to_string(),
+            category: String::new(),
+            author: String::new(),
+            notes: String::new(),
+            params: BTreeMap::new(),
+            matrix: Vec::new(),
+            sequence: None,
+            wave: None,
+            place: String::new(),
+        }
+    }
+
     pub fn parse(json: &str) -> Result<Self, String> {
         let preset: Preset = serde_json::from_str(json).map_err(|e| e.to_string())?;
         if preset.format != FORMAT {
@@ -133,16 +174,17 @@ impl Preset {
             }
         }
         let sequence = SequenceData::read(&params.sequence.0);
+        let wave = match params.dds1.wave.value() {
+            Wave1::User => params.wave.0.chosen(),
+            _ => None,
+        };
         Self {
-            format: FORMAT.to_string(),
-            version: 1,
-            name: name.to_string(),
             category: "User".to_string(),
-            author: String::new(),
-            notes: String::new(),
             params: values,
             matrix,
             sequence: (!sequence.steps.is_empty()).then_some(sequence),
+            wave: wave.map(|w| WaveRef::of(&w)),
+            ..Self::new(name)
         }
     }
 
@@ -183,8 +225,11 @@ impl Preset {
     }
 
     /// Moves every control to this preset, telling the host about each one that changes, and
-    /// replaces the step pattern. A preset without one leaves it empty.
-    pub fn load(&self, params: &SynthParams, host: &dyn GuiContext) {
+    /// replaces the step pattern and the imported wave. A preset without one leaves it empty.
+    ///
+    /// `wave` is the one the preset refers to, if it does.
+    pub fn load(&self, params: &SynthParams, wave: Option<Arc<Wave>>, host: &dyn GuiContext) {
+        params.wave.0.choose(wave);
         let (values, problems) = self.values(params);
         for problem in problems {
             nih_log!("Preset {}: {problem}", self.name);
@@ -288,22 +333,61 @@ pub fn user_folder() -> Option<PathBuf> {
     Some(dirs::document_dir()?.join("LovelySix").join("Presets"))
 }
 
-/// Reads every valid preset in the user's folder, by name.
-pub fn user() -> Vec<Preset> {
-    let Some(files) = user_folder().and_then(|dir| std::fs::read_dir(dir).ok()) else {
+fn read_folder(folder: Option<PathBuf>) -> Vec<Preset> {
+    let Some(files) = folder.and_then(|dir| std::fs::read_dir(dir).ok()) else {
         return Vec::new();
     };
-    let mut presets: Vec<Preset> = files
+    files
         .flatten()
-        .filter(|f| f.path().extension().is_some_and(|e| e == "json"))
-        .filter_map(|f| Preset::parse(&std::fs::read_to_string(f.path()).ok()?).ok())
-        .collect();
+        .map(|f| f.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter_map(|p| {
+            let mut preset = Preset::parse(&std::fs::read_to_string(&p).ok()?).ok()?;
+            let stem = p.file_stem()?.to_string_lossy();
+            let place = stem.split(' ').next().unwrap_or_default();
+            if let [b'A'..=b'H', b'1'..=b'8'] = place.as_bytes() {
+                preset.place = place.to_string();
+            }
+            Some(preset)
+        })
+        .collect()
+}
+
+/// Reads every valid preset in the user's folder, by name.
+pub fn user() -> Vec<Preset> {
+    let mut presets = read_folder(user_folder());
+    for preset in &mut presets {
+        preset.place.clear();
+    }
     presets.sort_by_key(|p| p.name.to_lowercase());
     presets
 }
 
-/// A file name Windows accepts, or `None` if nothing usable is left.
-fn file_name(name: &str) -> Option<String> {
+/// Where patches from other machines end up.
+fn imported_folder() -> Option<PathBuf> {
+    Some(user_folder()?.join("Imported"))
+}
+
+/// Reads the imported patches, in the order they had on their machine.
+pub fn imported() -> Vec<Preset> {
+    let mut presets = read_folder(imported_folder());
+    // Those without a place come last.
+    presets.sort_by_key(|p| (p.place.is_empty(), p.place.clone(), p.name.to_lowercase()));
+    presets
+}
+
+/// Stores a converted patch, replacing one of the same place and name.
+pub fn save_imported(preset: &Preset) -> Result<PathBuf, String> {
+    let folder = imported_folder().ok_or("no Documents folder")?;
+    store(
+        preset,
+        &folder,
+        &format!("{} {}", preset.place, preset.name),
+    )
+}
+
+/// A file or folder name Windows accepts, or `None` if nothing usable is left.
+pub(crate) fn safe_name(name: &str) -> Option<String> {
     let kept: String = name
         .chars()
         .map(|c| {
@@ -316,20 +400,28 @@ fn file_name(name: &str) -> Option<String> {
         .collect();
     let kept = kept.trim().trim_matches('-').to_string();
     let reserved = ["con", "prn", "aux", "nul"].contains(&kept.to_lowercase().as_str());
-    (!kept.is_empty() && !reserved).then(|| format!("{kept}.json"))
+    (!kept.is_empty() && !reserved).then_some(kept)
 }
 
 /// Saves to the user's folder, replacing a preset of the same name.
 pub fn save(preset: &Preset) -> Result<PathBuf, String> {
     let folder = user_folder().ok_or("no Documents folder")?;
-    let file = file_name(&preset.name).ok_or("the name needs letters or numbers")?;
-    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    let path = folder.join(file);
-    // Write beside the target first, so a full disk cannot destroy the old version.
-    let part = path.with_extension("part");
-    std::fs::write(&part, preset.to_json()).map_err(|e| e.to_string())?;
-    std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+    store(preset, &folder, &preset.name)
+}
+
+fn store(preset: &Preset, folder: &Path, name: &str) -> Result<PathBuf, String> {
+    let name = safe_name(name).ok_or("the name needs letters or numbers")?;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let path = folder.join(format!("{name}.json"));
+    write_whole(&path, preset.to_json().as_bytes())?;
     Ok(path)
+}
+
+/// Writes beside the target first, so a full disk cannot destroy the old version.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let part = path.with_extension("part");
+    std::fs::write(&part, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&part, path).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -347,6 +439,8 @@ mod tests {
             assert!(problems.is_empty(), "{}: {problems:?}", preset.name);
             assert!(values.len() > 5, "{} is nearly empty", preset.name);
             assert!(!preset.category.is_empty() && !preset.notes.is_empty());
+            // Not everybody has the same waves.
+            assert!(preset.wave.is_none(), "{} needs a wave", preset.name);
             let engine = params.engine(&Preview(&values));
             assert!(!engine.seq.hold, "{} would play by itself", preset.name);
             assert!(!names.contains(&preset.name), "{} twice", preset.name);
@@ -393,9 +487,9 @@ mod tests {
 
     #[test]
     fn file_names_are_safe() {
-        assert_eq!(file_name("Pad: 1/2").as_deref(), Some("Pad- 1-2.json"));
-        assert_eq!(file_name("../../x").as_deref(), Some("x.json"));
-        assert_eq!(file_name(" .. "), None);
-        assert_eq!(file_name("NUL"), None);
+        assert_eq!(safe_name("Pad: 1/2").as_deref(), Some("Pad- 1-2"));
+        assert_eq!(safe_name("../../x").as_deref(), Some("x"));
+        assert_eq!(safe_name(" .. "), None);
+        assert_eq!(safe_name("NUL"), None);
     }
 }
