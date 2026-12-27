@@ -38,6 +38,8 @@
   "matrix": [
     { "from": "ENV 1", "to": "X-MOD", "amount": 0.4 },
     { "from": "VEL", "to": "X-MOD", "amount": 0.15 },
-    { "from": "VEL", "to": "FREQ", "amount": 0.2 }
+    { "from": "VEL", "to": "FREQ", "amount": 0.2 },
+    { "from": "TOUCH", "to": "X-MOD", "amount": 0.25 },
+    { "from": "SLIDE", "to": "X-MOD", "amount": 0.2 }
   ]
 }

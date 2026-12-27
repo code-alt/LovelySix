@@ -46,7 +46,9 @@
     { "from": "LFO 1", "to": "FREQ", "amount": 0.4 },
     { "from": "LFO 1", "to": "PAN", "amount": 0.2 },
     { "from": "VEL", "to": "FREQ", "amount": 0.2 },
-    { "from": "WHEEL", "to": "FREQ", "amount": 0.45 }
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.45 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ],
   "sequence": {
     "length": 16,

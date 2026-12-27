@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use egui_baseview::egui::{
@@ -411,6 +412,18 @@ fn keyboard_wheels_and_computer_keys_send_midi() {
     assert!(sent(&rig).is_empty());
 }
 
+#[test]
+fn the_mpe_button_follows_the_host_and_can_be_put_out() {
+    let mut rig = Rig::new(PluginApi::Vst3, 1.0);
+    let button = places(&rig, "MPE")[0].center();
+    rig.shared.mpe.store(true, Relaxed);
+    rig.click(button);
+    assert!(rig.changes().iter().all(|c| c.1 == 0.0));
+    assert!(!rig.shared.mpe.load(Relaxed) && rig.shared.mpe_off.swap(false, Relaxed));
+    rig.click(button);
+    assert_eq!(rig.changes().last().map(|c| c.1), Some(1.0));
+    assert!(!rig.shared.mpe_off.load(Relaxed));
+}
 #[test]
 fn the_corner_resizes_a_plugin_window() {
     let corner = pos2(WIDTH as f32 - 5.0, HEIGHT as f32 - 5.0);

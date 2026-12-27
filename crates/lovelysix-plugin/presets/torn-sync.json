@@ -32,6 +32,8 @@
   "matrix": [
     { "from": "ENV 1", "to": "DDS 2", "amount": 0.75 },
     { "from": "WHEEL", "to": "DDS 2", "amount": 0.6 },
-    { "from": "LFO 2", "to": "DDS 2", "amount": 0.15 }
+    { "from": "LFO 2", "to": "DDS 2", "amount": 0.15 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

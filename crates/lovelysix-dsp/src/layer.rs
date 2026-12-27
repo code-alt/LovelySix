@@ -22,8 +22,10 @@ use crate::BLOCK;
 const VOICE_GAIN: f32 = 0.25;
 /// The mono modes play one note at a time and can use more of that headroom.
 const MONO_GAIN: f32 = 0.4;
-/// Per-note bend range of MPE controllers, in semitones.
-const MPE_BEND_RANGE: f32 = 48.0;
+/// Usual per-note bend range of MPE controllers, in semitones.
+pub const MPE_BEND_RANGE: f32 = 48.0;
+/// Channels 2 to 16 as a mask, the usual MPE layout.
+pub const MPE_MEMBERS: u16 = 0xFFFE;
 const MIDI_CHANNELS: usize = 16;
 /// Seconds over which the old sound fades when the patch changes. Just enough not to click.
 const CUT_FADE: f32 = 0.003;
@@ -84,8 +86,12 @@ pub struct SynthLayer {
     expression: [Expression; VOICES],
     started: u32,
 
-    mpe: bool,
+    /// Channels that carry one note each, as a mask. Zero without MPE.
+    members: u16,
+    member_range: f32,
+    /// Where bend (`-1..=1`), pressure and slide of each channel stand, with or without MPE.
     channels: [Expression; MIDI_CHANNELS],
+    slide: f32,
     bend: f32,
     wheel: f32,
     touch: f32,
@@ -134,8 +140,10 @@ impl SynthLayer {
             alloc: Allocator::new(params.voice.binaural, params.voice.double),
             expression: [Expression::default(); VOICES],
             started: 0,
-            mpe: false,
+            members: 0,
+            member_range: MPE_BEND_RANGE,
             channels: [Expression::default(); MIDI_CHANNELS],
+            slide: 0.0,
             bend: 0.0,
             wheel: 0.0,
             touch: 0.0,
@@ -224,6 +232,7 @@ impl SynthLayer {
         self.silence_voices();
         self.seq.reset(&self.pattern);
         self.channels = [Expression::default(); MIDI_CHANNELS];
+        self.slide = 0.0;
         self.bend = 0.0;
         self.touch = 0.0;
         self.chorus.clear();
@@ -394,16 +403,25 @@ impl SynthLayer {
         }
     }
 
-    fn start_unit(&mut self, unit: usize, id: NoteId, velocity: f32, offset: f32, gain: f32) {
-        let expression = if self.mpe && (1..MIDI_CHANNELS).contains(&(id.channel as usize)) {
-            self.channels[id.channel as usize]
+    /// The controllers a new note starts with.
+    fn expression_of(&self, id: NoteId) -> Expression {
+        if self.is_member(id.channel) {
+            let state = self.channels[id.channel as usize];
+            Expression {
+                tuning: state.tuning * self.member_range,
+                ..state
+            }
         } else {
             // Slide is a plain controller here, so new notes pick up where it stands.
             Expression {
-                slide: self.channels[0].slide,
+                slide: self.slide,
                 ..Expression::default()
             }
-        };
+        }
+    }
+
+    fn start_unit(&mut self, unit: usize, id: NoteId, velocity: f32, offset: f32, gain: f32) {
+        let expression = self.expression_of(id);
         self.expression[unit] = expression;
         self.started = self.started.wrapping_add(1);
         let start = Start {
@@ -496,6 +514,9 @@ impl SynthLayer {
             if restart || !playing {
                 self.start_unit(u, id, velocity, offset, gain);
             } else {
+                // The new key brings its own bend, pressure and slide.
+                self.expression[u] = self.expression_of(id);
+                self.push_expression(u);
                 for v in self.alloc.voices_of(u) {
                     self.voices[v].retune(id.note as f32, &self.params);
                 }
@@ -524,46 +545,81 @@ impl SynthLayer {
 
     // ---- Controllers ---------------------------------------------------------------------------
 
-    /// In MPE mode, channels 2 to 16 carry one note each and their bend, pressure and slide only
-    /// affect that note. Channel 1 stays global.
+    /// MPE with the usual layout: channels 2 to 16 carry one note each and their bend, pressure and
+    /// slide only affect that note. Channel 1 stays global.
     pub fn set_mpe(&mut self, on: bool) {
-        if on != self.mpe {
-            self.mpe = on;
-            self.channels = [Expression::default(); MIDI_CHANNELS];
-            self.bend = 0.0;
-            self.touch = 0.0;
+        self.set_mpe_members(if on { MPE_MEMBERS } else { 0 });
+    }
+
+    /// Picks the channels that carry one note each, as a mask. All others are global.
+    pub fn set_mpe_members(&mut self, members: u16) {
+        if members == self.members {
+            return;
         }
+        self.members = members;
+        self.bend = 0.0;
+        self.touch = 0.0;
+        // Notes may already be playing when a host or controller announces MPE.
+        for u in 0..self.alloc.unit_count() {
+            let unit = *self.alloc.unit(u);
+            if unit.gate && self.is_member(unit.id.channel) {
+                self.expression[u] = self.expression_of(unit.id);
+                self.push_expression(u);
+            }
+        }
+    }
+
+    /// How far a full bend on a member channel goes, in semitones.
+    pub fn set_mpe_bend_range(&mut self, semitones: f32) {
+        self.member_range = semitones.clamp(0.0, 96.0);
+    }
+
+    fn is_member(&self, channel: u8) -> bool {
+        (channel as usize) < MIDI_CHANNELS && self.members >> channel & 1 == 1
     }
 
     /// Pitch wheel, `-1..=1`.
     pub fn pitch_bend(&mut self, channel: u8, value: f32) {
-        if self.mpe && channel > 0 {
-            self.member(channel, |e| e.tuning = value * MPE_BEND_RANGE);
+        let value = value.clamp(-1.0, 1.0);
+        if let Some(state) = self.channels.get_mut(channel as usize) {
+            state.tuning = value;
+        }
+        if self.is_member(channel) {
+            let tuning = value * self.member_range;
+            self.member(channel, |e| e.tuning = tuning);
         } else {
-            self.bend = value.clamp(-1.0, 1.0);
+            self.bend = value;
         }
     }
 
     /// Channel aftertouch, `0..=1`.
     pub fn channel_pressure(&mut self, channel: u8, value: f32) {
-        if self.mpe && channel > 0 {
+        let value = value.clamp(0.0, 1.0);
+        if let Some(state) = self.channels.get_mut(channel as usize) {
+            state.pressure = value;
+        }
+        if self.is_member(channel) {
             self.member(channel, |e| e.pressure = value);
         } else {
-            self.touch = value.clamp(0.0, 1.0);
+            self.touch = value;
         }
     }
 
     /// CC 74, `0..=1`.
     pub fn slide(&mut self, channel: u8, value: f32) {
-        if self.mpe && channel > 0 {
-            self.member(channel, |e| e.slide = value * 2.0 - 1.0);
+        let value = (value * 2.0 - 1.0).clamp(-1.0, 1.0);
+        if let Some(state) = self.channels.get_mut(channel as usize) {
+            state.slide = value;
+        }
+        if self.is_member(channel) {
+            self.member(channel, |e| e.slide = value);
         } else {
-            for c in &mut self.channels {
-                c.slide = value * 2.0 - 1.0;
-            }
+            self.slide = value;
             for u in 0..self.alloc.unit_count() {
-                self.expression[u].slide = value * 2.0 - 1.0;
-                self.push_expression(u);
+                if !self.is_member(self.alloc.unit(u).id.channel) {
+                    self.expression[u].slide = value;
+                    self.push_expression(u);
+                }
             }
         }
     }
@@ -592,10 +648,6 @@ impl SynthLayer {
     }
 
     fn member(&mut self, channel: u8, edit: impl Fn(&mut Expression)) {
-        let Some(state) = self.channels.get_mut(channel as usize) else {
-            return;
-        };
-        edit(state);
         for u in 0..self.alloc.unit_count() {
             let unit = self.alloc.unit(u);
             // A note already released keeps the pitch it had.
@@ -1036,5 +1088,30 @@ mod tests {
         assert_eq!(s.bend, 0.0);
         s.pitch_bend(0, 1.0);
         assert_eq!(s.bend, 1.0);
+    }
+
+    #[test]
+    fn mpe_reaches_notes_that_already_play() {
+        let mut s = SynthLayer::new(48_000.0, 1);
+        s.note_on(NoteId::new(1, 60), 1.0);
+        s.pitch_bend(1, 0.5);
+        assert_eq!((s.bend, s.expression[0].tuning), (0.5, 0.0));
+        s.set_mpe(true);
+        assert_eq!((s.bend, s.expression[0].tuning), (0.0, 24.0));
+    }
+
+    #[test]
+    fn a_slurred_mpe_note_brings_its_own_bend() {
+        let mut p = LayerParams::default();
+        p.voice.mode = VoiceMode::Legato;
+        let mut s = SynthLayer::new(48_000.0, 1);
+        s.set_params(&p);
+        s.set_mpe(true);
+        s.note_on(NoteId::new(1, 60), 1.0);
+        s.pitch_bend(1, 0.25);
+        s.note_on(NoteId::new(2, 64), 1.0);
+        assert_eq!(s.expression[0].tuning, 0.0);
+        s.note_off(NoteId::new(2, 64));
+        assert_eq!(s.expression[0].tuning, 12.0);
     }
 }

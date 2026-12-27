@@ -42,6 +42,7 @@
   },
   "matrix": [
     { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
-    { "from": "TOUCH", "to": "LEVEL", "amount": 0.2 }
+    { "from": "TOUCH", "to": "LEVEL", "amount": 0.2 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

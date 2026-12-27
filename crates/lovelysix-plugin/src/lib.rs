@@ -15,6 +15,7 @@ use nih_plug::prelude::*;
 pub mod editor;
 pub mod import;
 pub mod keyboard;
+pub mod mpe;
 pub mod params;
 pub mod preset;
 pub mod sequence;
@@ -24,6 +25,7 @@ pub mod super6;
 pub mod waves;
 pub mod window;
 
+use mpe::Zones;
 use params::{Live, SynthParams};
 use shared::{Shared, STANDALONE_MIDI};
 
@@ -38,6 +40,9 @@ pub struct LovelySix {
     ready: bool,
     /// CC 69 freezes the delay on top of the panel switch.
     freeze: bool,
+    /// What the host or controller has said about MPE.
+    zones: Zones,
+    vst3: bool,
 }
 
 impl Default for LovelySix {
@@ -49,6 +54,8 @@ impl Default for LovelySix {
             rate: 48_000.0,
             ready: false,
             freeze: false,
+            zones: Zones::default(),
+            vst3: false,
         }
     }
 }
@@ -58,13 +65,36 @@ impl LovelySix {
     fn follow_params(&mut self) {
         let mut p = self.params.engine(&Live);
         p.fx.delay_freeze |= self.freeze;
-        self.layer.set_mpe(self.params.voice.mpe.value());
+        self.follow_mpe();
         self.layer
             .set_oversampling(self.params.voice.quality.value().into());
         self.layer.set_params(&p);
     }
 
+    /// MPE runs when the panel's button is on, or when the host or controller uses it.
+    fn follow_mpe(&mut self) {
+        if self.shared.mpe_off.swap(false, Relaxed) {
+            self.zones.dismiss();
+        }
+        let button = self.params.voice.mpe.value();
+        let members = self.zones.members(button);
+        self.layer.set_mpe_bend_range(self.zones.bend_range());
+        self.layer.set_mpe_members(members);
+        self.shared.mpe.store(members != 0, Relaxed);
+    }
+
+    /// Acts on registered parameters once all of their parts have arrived.
+    fn settle_zones(&mut self) {
+        if self.zones.settle() {
+            self.follow_mpe();
+        }
+    }
+
     fn key_down(&mut self, id: NoteId, velocity: f32) {
+        self.settle_zones();
+        if self.zones.note_on(id.channel) {
+            self.follow_mpe();
+        }
         self.shared.set_key(id.note, true);
         self.layer.note_on(id, velocity);
     }
@@ -83,6 +113,9 @@ impl LovelySix {
                 self.follow_params();
             }
             74 => self.layer.slide(channel, value),
+            6 | 98..=101 => self
+                .zones
+                .controller(channel, cc, (value * 127.0).round() as u8),
             control_change::ALL_SOUND_OFF => {
                 self.shared.clear_keys();
                 self.layer.silence();
@@ -106,7 +139,13 @@ impl LovelySix {
                 let id = NoteId::new(channel, a);
                 self.layer.note_control(id, NoteControl::Pressure(unit));
             }
-            0xB0 => self.controller(channel, a, unit),
+            0xB0 => {
+                self.controller(channel, a, unit);
+                // These arrive in order, so there is nothing to wait for.
+                if a == 6 {
+                    self.settle_zones();
+                }
+            }
             0xD0 => self.layer.channel_pressure(channel, a as f32 / 127.0),
             0xE0 => {
                 let raw = a as i32 | ((b & 127) as i32) << 7;
@@ -160,13 +199,25 @@ impl LovelySix {
                 tuning,
                 ..
             } => layer.note_control(id(voice_id, channel, note), NoteControl::Tuning(tuning)),
+            // nih-plug's VST3 wrapper has brightness and expression the wrong way round.
             NoteEvent::PolyBrightness {
                 voice_id,
                 channel,
                 note,
-                brightness,
+                brightness: x,
                 ..
-            } => layer.note_control(id(voice_id, channel, note), NoteControl::Slide(brightness)),
+            } if !self.vst3 => {
+                layer.note_control(id(voice_id, channel, note), NoteControl::Slide(x))
+            }
+            NoteEvent::PolyExpression {
+                voice_id,
+                channel,
+                note,
+                expression: x,
+                ..
+            } if self.vst3 => {
+                layer.note_control(id(voice_id, channel, note), NoteControl::Slide(x))
+            }
             NoteEvent::PolyVolume {
                 voice_id,
                 channel,
@@ -280,6 +331,7 @@ impl Plugin for LovelySix {
         // The standalone wrapper reports a song that is always playing at a fixed tempo. There the
         // panel's own clock is the one to follow.
         let standalone = context.plugin_api() == PluginApi::Standalone;
+        self.vst3 = context.plugin_api() == PluginApi::Vst3;
         let mut clock = Clock::default();
         if !standalone {
             let host = context.transport();
@@ -310,6 +362,7 @@ impl Plugin for LovelySix {
             // Play up to the next event, or to the end.
             let until = next.map_or(samples, |e| (e.timing() as usize).min(samples));
             if until > at {
+                self.settle_zones();
                 let mut here = clock;
                 here.beats = clock.beats.map(|b| b + at as f64 * beats_per_sample);
                 self.layer

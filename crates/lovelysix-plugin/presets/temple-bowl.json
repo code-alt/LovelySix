@@ -41,6 +41,8 @@
     { "from": "ENV 1", "to": "X-MOD", "amount": 0.18 },
     { "from": "WHEEL", "to": "X-MOD", "amount": 0.25 },
     { "from": "LFO 1", "to": "LEVEL", "amount": 0.2 },
-    { "from": "LFO 1", "to": "PAN", "amount": 0.25 }
+    { "from": "LFO 1", "to": "PAN", "amount": 0.25 },
+    { "from": "TOUCH", "to": "X-MOD", "amount": 0.2 },
+    { "from": "SLIDE", "to": "X-MOD", "amount": 0.15 }
   ]
 }

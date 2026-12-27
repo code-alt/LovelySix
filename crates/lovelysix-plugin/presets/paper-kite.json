@@ -33,8 +33,9 @@
     "voice_mode": "LEGATO"
   },
   "matrix": [
-    { "from": "TOUCH", "to": "FREQ", "amount": 0.35 },
+    { "from": "TOUCH", "to": "LEVEL", "amount": 0.35 },
     { "from": "WHEEL", "to": "FREQ", "amount": 0.3 },
-    { "from": "LFO 1", "to": "PAN", "amount": 0.12 }
+    { "from": "LFO 1", "to": "PAN", "amount": 0.12 },
+    { "from": "SLIDE", "to": "MIX", "amount": 0.3 }
   ]
 }

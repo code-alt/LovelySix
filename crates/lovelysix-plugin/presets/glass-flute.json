@@ -40,6 +40,7 @@
     { "from": "ENV 1", "to": "MIX", "amount": 0.14 },
     { "from": "LFO 1", "to": "PAN", "amount": 0.2 },
     { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
-    { "from": "WHEEL", "to": "FREQ", "amount": 0.3 }
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "MIX", "amount": 0.2 }
   ]
 }

@@ -130,3 +130,69 @@ fn every_factory_preset_plays_at_a_sensible_level() {
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
+
+/// Level in dB and centre frequency of a held phrase while a performance control is moved.
+fn character(preset: &Preset, play: impl Fn(&mut SynthLayer)) -> (f32, f32) {
+    let params = SynthParams::default();
+    let (values, _) = preset.values(&params);
+    let engine = params.engine(&Preview(&values));
+    let mut layer = SynthLayer::new(RATE, 6);
+    let pattern = Arc::new(Pattern::default());
+    if let Some(s) = &preset.sequence {
+        s.write(&pattern);
+    }
+    layer.set_pattern(pattern);
+    layer.set_params(&engine);
+    layer.snap_params();
+    play(&mut layer);
+    for n in phrase(&preset.category) {
+        layer.note_on(NoteId::new(0, *n), 0.7);
+    }
+    let len = (2.0 * RATE) as usize;
+    let (mut l, mut r) = (vec![0.0; len], vec![0.0; len]);
+    layer.process(&mut l, &mut r, &Transport::default());
+    assert!(
+        l.iter().chain(&r).all(|x| x.abs() < 1.0),
+        "{} clips",
+        preset.name
+    );
+    let steps: Vec<f32> = l.windows(2).map(|w| w[1] - w[0]).collect();
+    let centre = rms(&steps) / rms(&l).max(1.0e-9) * RATE / std::f32::consts::TAU;
+    (db(rms(&l).max(rms(&r))), centre)
+}
+
+/// With an MPE controller, pressing and sliding should do something in every preset.
+#[test]
+fn every_factory_preset_answers_to_pressure_and_slide() {
+    let presets = preset::factory();
+    let failures: Vec<String> = std::thread::scope(|scope| {
+        let workers: Vec<_> = presets
+            .iter()
+            .map(|p| {
+                scope.spawn(move || {
+                    let rest = character(p, |_| {});
+                    let mut problems = Vec::new();
+                    let mut check = |what, (level, centre): (f32, f32)| {
+                        let tone = 12.0 * (centre / rest.1).log2();
+                        let level = level - rest.0;
+                        println!(
+                            "{:<20} {what:<10} level {level:+5.1} dB  tone {tone:+5.1}",
+                            p.name
+                        );
+                        if level.abs() < 0.7 && tone.abs() < 0.7 {
+                            problems.push(format!("{}: {what} does next to nothing", p.name));
+                        }
+                    };
+                    check("pressure", character(p, |s| s.channel_pressure(0, 1.0)));
+                    check("slide", character(p, |s| s.slide(0, 1.0)));
+                    problems
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap())
+            .collect()
+    });
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}

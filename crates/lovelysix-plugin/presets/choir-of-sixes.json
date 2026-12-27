@@ -38,6 +38,7 @@
   },
   "matrix": [
     { "from": "TOUCH", "to": "FREQ", "amount": 0.35 },
-    { "from": "LFO 2", "to": "PAN", "amount": 0.1 }
+    { "from": "LFO 2", "to": "PAN", "amount": 0.1 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

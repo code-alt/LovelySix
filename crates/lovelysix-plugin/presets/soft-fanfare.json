@@ -42,6 +42,7 @@
   "matrix": [
     { "from": "VEL", "to": "FREQ", "amount": 0.4 },
     { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
-    { "from": "LFO 1", "to": "PAN", "amount": 0.12 }
+    { "from": "LFO 1", "to": "PAN", "amount": 0.12 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

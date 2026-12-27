@@ -36,6 +36,8 @@ midir = "0.9.1"
 
 [dev-dependencies]
 png = "0.17"
+# The version nih-plug uses.
+vst3-sys = { git = "https://github.com/robbert-vdh/vst3-sys.git", branch = "fix/drop-box-from-raw" }
 
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false }

@@ -73,7 +73,9 @@ Without administrator rights, put `LovelySix.vst3` in a folder of your own, choo
 Plug-In Custom Folder and rescan
 ([Ableton's guide](https://help.ableton.com/hc/en-us/articles/209071729-Using-VST-plug-ins-on-Windows)).
 
-For an MPE controller, turn on MPE both for the plugin in Live and with the MPE button on the panel.
+**MPE in Live:** click the … button in the title bar of the LovelySix device and choose Enable MPE Mode. VST3
+plugins cannot ask Live for this themselves. The MPE button on the panel then lights up on its own. To have
+it on every time, choose Save as Default Configuration in the same menu.
 
 ### Standalone
 
@@ -134,6 +136,7 @@ display shows its exact value.
   brings a pattern of its own.
 - Drag a sequencer step up or down for its note, right-click to empty it. RECORD fills steps from the
   keyboard, and LAST ends the pattern at the selected step.
+- Every preset answers to pressure and slide, from an MPE controller or from aftertouch and CC 74.
 - In the modulation matrix every cell is an amount: drag up for positive, down for negative.
 
 **BINAURAL** is the heart of it. Off, there are twelve mono voices, spread between the ears by the
@@ -159,6 +162,11 @@ keyboard, for FM that stays in tune. DELAY holds its modulation back after a key
 | Channel or polyphonic aftertouch | TOUCH row of the matrix |
 | CC 74, MPE slide, CLAP brightness | SLIDE row of the matrix |
 | CLAP and MPE per-note pitch, pan, volume | the note alone |
+
+**MPE** follows the host or controller: it switches on with the MPE configuration message, or once notes arrive
+on three different channels from 2 to 16. The button on the panel does the same by hand, and a click on the
+lit button turns MPE off. A bend reaches 48 semitones unless the controller sets another range. Notes from the
+arpeggiator and the sequencer do not follow single fingers.
 
 ## Factory presets
 

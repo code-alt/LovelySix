@@ -36,6 +36,7 @@
   "matrix": [
     { "from": "WHEEL", "to": "FREQ", "amount": 0.3 },
     { "from": "DDS 2", "to": "FREQ", "amount": 0.12 },
-    { "from": "TOUCH", "to": "RES", "amount": 0.3 }
+    { "from": "TOUCH", "to": "RES", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

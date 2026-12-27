@@ -349,7 +349,7 @@ pub fn draw(ctx: &egui::Context, setter: &ParamSetter, panel: &mut Panel) {
             vcf(&mut kit, p, row.rest());
 
             let mut row = Row::new(8.0, 271.0, 210.0, GAP);
-            voice(&mut kit, p, row.next(286.0));
+            voice(&mut kit, p, &panel.shared, row.next(286.0));
             lfo2(&mut kit, p, row.next(251.0));
             vca(&mut kit, p, row.next(148.0));
             env1(&mut kit, p, panel, row.next(234.0));
@@ -696,7 +696,7 @@ fn vcf(kit: &mut Kit, p: &SynthParams, r: Rect) {
     kit.switch(&q.key, b.min + vec2(0.0, h + 8.0), 58.0, "KEY TRACK", AMBER);
 }
 
-fn voice(kit: &mut Kit, p: &SynthParams, r: Rect) {
+fn voice(kit: &mut Kit, p: &SynthParams, shared: &Shared, r: Rect) {
     let mut c = Columns::new(plate(kit.painter(), r, "VOICE", IRIS));
     let q = &p.voice;
     let a = c.next(62.0);
@@ -712,7 +712,13 @@ fn voice(kit: &mut Kit, p: &SynthParams, r: Rect) {
         (false, true) => ("24 VOICES", "24 MONO"),
     };
     kit.toggle_reading(&q.double, button(24.0), name, IRIS, Some(text.to_string()));
-    kit.toggle(&q.mpe, button(47.0), "MPE", IRIS);
+    let lit = q.mpe.value() || shared.mpe.load(Relaxed);
+    let detected = lit && !q.mpe.value();
+    let text = detected.then(|| "ON (DETECTED)".to_string());
+    if kit.toggle_lit(&q.mpe, button(47.0), "MPE", IRIS, text, lit) && lit {
+        shared.mpe.store(false, Relaxed);
+        shared.mpe_off.store(true, Relaxed);
+    }
     let h = kit.switch(
         &q.bend_target,
         b.min + vec2(0.0, 71.0),

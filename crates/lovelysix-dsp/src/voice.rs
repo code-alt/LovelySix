@@ -487,10 +487,11 @@ impl Voice {
             let m = |d: Dest| m[d as usize];
 
             // Pitch, in octaves relative to one cycle per oversampled sample.
-            let octave = (note - 69.0) / 12.0 + base_octave;
+            // The bender can be sent to one oscillator, but a note's own tuning moves the note.
+            let octave = (note + e.tuning - 69.0) / 12.0 + base_octave;
             let env_pitch = env1 * ctl(Ctl::Env1Pitch);
             let vib_pitch = vibrato * ctl(Ctl::Lfo2Pitch);
-            let bend = (ctl(Ctl::Bend) + e.tuning) / 12.0;
+            let bend = ctl(Ctl::Bend) / 12.0;
             let octave1 = octave
                 + p.dds1.octave as f32
                 + mod1 * env_pitch

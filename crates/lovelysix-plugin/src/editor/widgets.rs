@@ -309,6 +309,20 @@ impl Kit<'_> {
         text: Option<String>,
     ) {
         let on = param.unmodulated_plain_value();
+        self.toggle_lit(param, rect, name, color, text, on);
+    }
+
+    /// The same for a switch that something else can turn on as well. A click puts out what is lit.
+    /// Returns whether it was clicked.
+    pub fn toggle_lit(
+        &mut self,
+        param: &BoolParam,
+        rect: Rect,
+        name: &str,
+        color: Color32,
+        text: Option<String>,
+        on: bool,
+    ) -> bool {
         let id = Id::new(("param", param.name()));
         let response = self.ui.interact(rect, id, Sense::click());
         if response.clicked() {
@@ -318,6 +332,7 @@ impl Kit<'_> {
             self.show(param, text);
         }
         button(self.ui.painter(), rect, name, color, on, response.hovered());
+        response.clicked()
     }
 
     /// A momentary push button. Returns whether it was pressed.

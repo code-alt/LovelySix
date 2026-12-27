@@ -38,6 +38,8 @@
     { "from": "LFO 1", "to": "DDS 1", "amount": 0.42 },
     { "from": "LFO 1", "to": "LEVEL", "amount": 0.3 },
     { "from": "VEL", "to": "FREQ", "amount": 0.2 },
-    { "from": "ENV 1", "to": "MIX", "amount": 0.2 }
+    { "from": "ENV 1", "to": "MIX", "amount": 0.2 },
+    { "from": "TOUCH", "to": "LEVEL", "amount": 0.4 },
+    { "from": "SLIDE", "to": "MIX", "amount": 0.25 }
   ]
 }

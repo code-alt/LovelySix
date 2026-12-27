@@ -37,6 +37,8 @@
   },
   "matrix": [
     { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
-    { "from": "LFO 1", "to": "DETUNE", "amount": 0.1 }
+    { "from": "LFO 1", "to": "DETUNE", "amount": 0.1 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }
