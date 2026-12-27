@@ -189,15 +189,20 @@ fn titles(path: &Path) -> (String, String) {
             name = format!("Wave {number:02}");
         }
     }
+    (name, pack(path, |_| false))
+}
+
+/// The closest folder around a file whose name says something. `skip` tells which others do not.
+pub(crate) fn pack(path: &Path, skip: impl Fn(&str) -> bool) -> String {
     let pack = path
         .ancestors()
         .skip(1)
         .filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned()))
-        .find(|n| !PLAIN.contains(&n.to_lowercase().as_str()));
+        .find(|n| !PLAIN.contains(&n.to_lowercase().as_str()) && !skip(n));
     // Loose files lying in a home folder are nobody's pack.
     let home = dirs::home_dir().and_then(|h| Some(h.file_name()?.to_string_lossy().into_owned()));
     let pack = pack.filter(|p| Some(p) != home.as_ref());
-    (name, pack.unwrap_or_else(|| "Mine".to_string()))
+    pack.unwrap_or_else(|| "Mine".to_string())
 }
 
 /// Splits `w12_Name` into 12 and `Name`.

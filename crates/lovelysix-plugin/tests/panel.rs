@@ -601,7 +601,7 @@ fn dropped_waveforms_can_be_played_and_missing_ones_are_named() {
     // One imported patch finds its waveform, the other does not.
     let folder = scratch().join("presets").join("Imported");
     std::fs::create_dir_all(&folder).unwrap();
-    for (name, id) in [("A1 Here", wave.id.as_str()), ("A2 Gone", "0123")] {
+    for (name, id) in [("A1 Alive", wave.id.as_str()), ("A2 Gone", "0123")] {
         let mut patch = Preset::new(&name[3..]);
         patch.params.insert("dds1_wave".into(), "USER".into());
         patch.wave = Some(preset::WaveRef {
@@ -625,12 +625,50 @@ fn dropped_waveforms_can_be_played_and_missing_ones_are_named() {
     let here = entry(&rig, count - 2);
     rig.click(here);
     assert_eq!(rig.params.wave.0.chosen().unwrap().id, wave.id);
-    assert_eq!(*rig.params.preset_name.read().unwrap(), "Here");
+    assert_eq!(*rig.params.preset_name.read().unwrap(), "Alive");
     // A preset without a waveform takes it away again.
     rig.frame(vec![]);
     let next = pos2(247.0, 28.0);
     rig.click(next);
     assert!(rig.params.wave.0.chosen().is_none());
+}
+
+#[test]
+fn any_number_of_imported_patches_can_be_reached() {
+    let mut rig = Rig::new(PluginApi::Vst3, 1.0);
+    let before = rig.panel.preset_count();
+    let folder = scratch().join("presets").join("Imported");
+    for pack in 0..9 {
+        // Behind everything other tests may put there.
+        let folder = folder.join(format!("Zz Pack {pack}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        for i in 0..40 {
+            let patch = Preset::new(&format!("Sound {pack} {i:02}"));
+            std::fs::write(folder.join(format!("{i}.json")), patch.to_json()).unwrap();
+        }
+    }
+    let list = rig.rect(Id::new("preset")).unwrap().center();
+    let shown = |rig: &Rig, i: usize| rig.rect(Id::new(("load", i)));
+    let tab = |rig: &Rig| rig.rect(Id::new(("tab", 2usize))).unwrap().center();
+    rig.click(list);
+    let at = tab(&rig);
+    rig.click(at);
+    rig.save("imported");
+    assert!(rig.panel.preset_count() >= before + 360);
+
+    // The list opens where the loaded patch is, however far down that may be.
+    let name = |rig: &Rig, name: &str| *rig.params.preset_name.write().unwrap() = name.to_string();
+    name(&rig, "Sound 8 20");
+    rig.click(pos2(5.0, 790.0));
+    rig.click(list);
+    let place = rig.panel.preset_count() - 40 + 20;
+    let entry = shown(&rig, place).expect("out of sight").center();
+    rig.save("imported_far");
+    rig.click(entry);
+    assert_eq!(*rig.params.preset_name.read().unwrap(), "Sound 8 20");
+    for pack in 0..9 {
+        std::fs::remove_dir_all(folder.join(format!("Zz Pack {pack}"))).unwrap();
+    }
 }
 
 #[test]

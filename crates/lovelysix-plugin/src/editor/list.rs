@@ -63,18 +63,26 @@ impl Panel {
                     ..column
                 })
                 .collect(),
-            Tab::Yours | Tab::Imported => chunks(range).collect(),
-            Tab::Waves => {
+            Tab::Yours => chunks(range).collect(),
+            Tab::Imported | Tab::Waves => {
                 // Every pack starts a column.
-                let waves = &self.library.waves;
+                let packs: Vec<&str> = match self.tab {
+                    Tab::Waves => self.library.waves.iter().map(|w| &*w.pack).collect(),
+                    _ => self.imported.iter().map(|p| &*p.pack).collect(),
+                };
                 let mut columns: Vec<Column> = Vec::new();
                 let mut start = 0;
-                while start < waves.len() {
-                    let pack = &waves[start].pack;
-                    let count = waves[start..].iter().take_while(|w| w.pack == *pack);
+                while start < packs.len() {
+                    let pack = packs[start];
+                    let count = packs[start..].iter().take_while(|p| **p == pack);
                     let end = start + count.count();
-                    columns.extend(chunks(start..end).map(|column| Column {
-                        title: pack.to_uppercase(),
+                    let title = match pack {
+                        "" => "IMPORTED EARLIER".to_string(),
+                        pack => pack.to_uppercase(),
+                    };
+                    let entries = range.start + start..range.start + end;
+                    columns.extend(chunks(entries).map(|column| Column {
+                        title: title.clone(),
                         ..column
                     }));
                     start = end;
@@ -82,6 +90,16 @@ impl Panel {
                 columns
             }
         }
+    }
+
+    /// Scrolls to the preset that is loaded.
+    pub(super) fn show_loaded(&mut self) {
+        let at = self.position();
+        let columns = self.columns();
+        let column = columns
+            .iter()
+            .position(|c| at.is_some_and(|at| c.entries.contains(&at)));
+        self.scroll = (column.unwrap_or(0) + 1).saturating_sub(COLUMNS);
     }
 }
 
@@ -159,10 +177,10 @@ pub(super) fn browser(ui: &Ui, setter: &ParamSetter, panel: &mut Panel) {
     let shown = columns.iter().skip(panel.scroll).take(COLUMNS);
     for (i, column) in shown.enumerate() {
         let left = origin.x + COLUMN * i as f32;
-        let ink = if panel.tab == Tab::Waves {
-            CORAL
-        } else {
-            AMBER
+        let ink = match panel.tab {
+            Tab::Waves => CORAL,
+            Tab::Imported => IRIS,
+            _ => AMBER,
         };
         let head = Rect::from_min_size(pos2(left, top - 4.0), vec2(COLUMN - 8.0, 22.0));
         spaced(
@@ -261,10 +279,7 @@ fn preset_entry(ui: &Ui, panel: &Panel, r: Rect, index: usize, notes: &mut Strin
     let (number, color, kind) = match panel.tab {
         // Your own have no category, so their names get the room.
         Tab::Yours => (format!("{:02}", own + 1), TEAL, String::new()),
-        Tab::Imported if preset.place.is_empty() => {
-            (format!("{:02}", own + 1), IRIS, String::new())
-        }
-        Tab::Imported => (preset.place.clone(), IRIS, String::new()),
+        Tab::Imported => (format!("{:02}", own + 1), IRIS, String::new()),
         _ => {
             let kind = preset.category.to_uppercase();
             (place(index)[1..].to_string(), AMBER, kind)

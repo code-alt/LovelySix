@@ -67,9 +67,9 @@ pub struct Preset {
     pub sequence: Option<SequenceData>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wave: Option<WaveRef>,
-    /// Where an imported patch sat on its machine. Kept in the file name.
+    /// The collection an imported patch came with, which is also the folder it is kept in.
     #[serde(skip)]
-    pub place: String,
+    pub pack: String,
 }
 
 /// Turns a stored value into a normalized parameter value.
@@ -120,7 +120,7 @@ impl Preset {
             matrix: Vec::new(),
             sequence: None,
             wave: None,
-            place: String::new(),
+            pack: String::new(),
         }
     }
 
@@ -387,32 +387,23 @@ pub fn user_folder() -> Option<PathBuf> {
     Some(dirs::document_dir()?.join("LovelySix").join("Presets"))
 }
 
-fn read_folder(folder: Option<PathBuf>) -> Vec<Preset> {
-    let Some(files) = folder.and_then(|dir| std::fs::read_dir(dir).ok()) else {
-        return Vec::new();
-    };
-    files
-        .flatten()
-        .map(|f| f.path())
+/// What a folder holds, in no particular order.
+fn entries(folder: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.map(|f| f.path()).collect()
+}
+
+fn read_folder(folder: &Path) -> Vec<Preset> {
+    entries(folder)
+        .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .filter_map(|p| {
-            let mut preset = Preset::parse(&std::fs::read_to_string(&p).ok()?).ok()?;
-            let stem = p.file_stem()?.to_string_lossy();
-            let place = stem.split(' ').next().unwrap_or_default();
-            if let [b'A'..=b'H', b'1'..=b'8'] = place.as_bytes() {
-                preset.place = place.to_string();
-            }
-            Some(preset)
-        })
+        .filter_map(|p| Preset::parse(&std::fs::read_to_string(&p).ok()?).ok())
         .collect()
 }
 
 /// Reads every valid preset in the user's folder, by name.
 pub fn user() -> Vec<Preset> {
-    let mut presets = read_folder(user_folder());
-    for preset in &mut presets {
-        preset.place.clear();
-    }
+    let mut presets = user_folder().map_or(Vec::new(), |f| read_folder(&f));
     presets.sort_by_key(|p| p.name.to_lowercase());
     presets
 }
@@ -422,22 +413,49 @@ fn imported_folder() -> Option<PathBuf> {
     Some(user_folder()?.join("Imported"))
 }
 
-/// Reads the imported patches, in the order they had on their machine.
+/// Reads the imported patches, collection by collection. There may be any number of them.
 pub fn imported() -> Vec<Preset> {
-    let mut presets = read_folder(imported_folder());
-    // Those without a place come last.
-    presets.sort_by_key(|p| (p.place.is_empty(), p.place.clone(), p.name.to_lowercase()));
+    let Some(folder) = imported_folder() else {
+        return Vec::new();
+    };
+    // Versions up to 0.2.0 knew no collections and named the button a patch had on its machine.
+    let mut presets = read_folder(&folder);
+    for preset in &mut presets {
+        if let Some(rest) = preset.notes.strip_prefix("Converted from Super 6 patch ") {
+            if let Some((_, rest)) = rest.split_once('.') {
+                preset.notes = format!("Converted from a Super 6 patch.{rest}");
+            }
+        }
+    }
+    for path in entries(&folder).into_iter().filter(|p| p.is_dir()) {
+        let pack = path.file_name().unwrap_or_default().to_string_lossy();
+        presets.extend(read_folder(&path).into_iter().map(|preset| Preset {
+            pack: pack.to_string(),
+            ..preset
+        }));
+    }
+    let key = |p: &Preset| {
+        (
+            p.pack.is_empty(),
+            p.pack.to_lowercase(),
+            p.name.to_lowercase(),
+        )
+    };
+    presets.sort_by_key(key);
     presets
 }
 
-/// Stores a converted patch, replacing one of the same place and name.
-pub fn save_imported(preset: &Preset) -> Result<PathBuf, String> {
-    let folder = imported_folder().ok_or("no Documents folder")?;
-    store(
-        preset,
-        &folder,
-        &format!("{} {}", preset.place, preset.name),
-    )
+/// Stores a converted patch, replacing one of the same collection and name. `earlier` is the file
+/// that versions up to 0.2.0 made of the same patch, which goes away.
+pub fn save_imported(preset: &Preset, earlier: &str) -> Result<PathBuf, String> {
+    let root = imported_folder().ok_or("no Documents folder")?;
+    let pack = safe_name(&preset.pack).unwrap_or("Mine".to_string());
+    let path = store(preset, &root.join(pack), &preset.name)?;
+    if let Some(earlier) = safe_name(earlier) {
+        // Usually there is none.
+        let _ = std::fs::remove_file(root.join(format!("{earlier}.json")));
+    }
+    Ok(path)
 }
 
 /// A file or folder name Windows accepts, or `None` if nothing usable is left.

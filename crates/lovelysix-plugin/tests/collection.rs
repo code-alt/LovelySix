@@ -40,7 +40,7 @@ fn a_collection_can_be_imported() {
         let (body, peak) = loudness(&p, &params, &library);
         println!(
             "{} {:<28} body {body:6.1} peak {peak:6.1} level {:<6} {}",
-            p.place, p.name, p.params["vca_level"], p.notes
+            p.pack, p.name, p.params["vca_level"], p.notes
         );
     }
 }

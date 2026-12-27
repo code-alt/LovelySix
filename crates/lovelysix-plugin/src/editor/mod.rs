@@ -1425,6 +1425,7 @@ fn screen(kit: &mut Kit, panel: &mut Panel, readout: Option<Readout>) {
         panel.open_list(Tab::Factory);
         let found = panel.position();
         panel.tab = found.map_or(Tab::Factory, |i| panel.tab_of(i));
+        panel.show_loaded();
     }
     let found = panel.position();
     let small = match found.map(|i| (i, panel.tab_of(i))) {
@@ -1433,10 +1434,7 @@ fn screen(kit: &mut Kit, panel: &mut Panel, readout: Option<Readout>) {
             format!("{}  {kind}", place(i))
         }
         Some((_, Tab::Yours)) => "YOURS".to_string(),
-        Some((i, _)) => {
-            let place = panel.presets().nth(i).map(|p| p.place.clone());
-            format!("{}  IMPORTED", place.unwrap_or_default())
-        }
+        Some(_) => "IMPORTED".to_string(),
         None => "PRESET".to_string(),
     };
     let ink = if response.hovered() {

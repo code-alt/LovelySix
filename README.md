@@ -224,12 +224,14 @@ which one it needs.
 LovelySix can convert patches you have from the hardware (`.s6`). None are included.
 
 1. Import the waveforms first, as above.
-2. Import the patches: a single file, a bank, or the whole folder. They appear under IMPORTED with their bank
-   and button, such as C4.
+2. Import the patches: a single file or a whole folder, as many as you like. They appear under IMPORTED,
+   grouped by the folder they came in. There are no banks to fill: turn the mouse wheel over the list to see
+   more.
 
 A patch that plays a waveform you have not imported is left out, and the message says which waveform is
 missing. Import both at once and the order takes care of itself. The converted presets are ordinary files in
-`Documents\LovelySix\Presets\Imported`; importing a patch again replaces its preset.
+`Documents\LovelySix\Presets\Imported`, one folder per collection; importing a patch again replaces its preset.
+Patches from older and newer firmware both work.
 
 Expect a relative, not a twin. UDO has not published the format, so it was worked out from the files and from
 panel readings other owners have posted, and it was not checked against the hardware by ear:

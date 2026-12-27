@@ -1,6 +1,6 @@
 //! Brings waveform and patch files in, away from the interface and audio threads.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -29,6 +29,8 @@ pub struct Report {
     pub waiting: usize,
     /// The hardware slots of those waveforms.
     pub missing: BTreeSet<u8>,
+    /// Patch files that could not be read or stored.
+    pub failed: usize,
     /// Why the last unusable file was turned down.
     pub trouble: Option<String>,
 }
@@ -71,6 +73,12 @@ impl Report {
                 "{who} {slots} not in your library. Import the waveforms first, then the patches again."
             ));
         }
+        if let Some(why) = self.trouble.as_ref().filter(|_| self.failed > 0) {
+            if self.failed > 1 || !parts.is_empty() {
+                let count = some(self.failed, "patch").replace("patchs", "patches");
+                parts.push(format!("{count} could not be imported: {why}."));
+            }
+        }
         if parts.is_empty() {
             parts.push(match &self.trouble {
                 Some(why) => format!("Nothing imported: {why}."),
@@ -86,7 +94,7 @@ impl Report {
 
     /// Whether everything that was found could be used.
     pub fn is_clean(&self) -> bool {
-        self.waiting == 0 && self.waves + self.known + self.patches > 0
+        self.waiting + self.failed == 0 && self.waves + self.known + self.patches > 0
     }
 }
 
@@ -198,6 +206,7 @@ pub fn run(paths: &[PathBuf], progress: &Progress) -> Report {
             }
         }
     }
+    let patches = targets(patches);
     let total = drawn.len() + patches.len();
     progress.total.store(total, Relaxed);
 
@@ -225,8 +234,8 @@ pub fn run(paths: &[PathBuf], progress: &Progress) -> Report {
         for _ in 0..workers {
             scope.spawn(|| {
                 let params = SynthParams::default();
-                while let Some(path) = patches.get(next.fetch_add(1, Relaxed)) {
-                    let result = patch(path, &library, &params);
+                while let Some((path, name)) = patches.get(next.fetch_add(1, Relaxed)) {
+                    let result = patch(path, name, &library, &params);
                     let Ok(mut report) = shared.lock() else {
                         return;
                     };
@@ -239,7 +248,10 @@ pub fn run(paths: &[PathBuf], progress: &Progress) -> Report {
                                 report.missing.insert(slot);
                             }
                         }
-                        Err(Trouble::File(why)) => report.trouble = Some(problem(path, &why)),
+                        Err(Trouble::File(why)) => {
+                            report.failed += 1;
+                            report.trouble = Some(problem(path, &why));
+                        }
                     }
                     progress.done.fetch_add(1, Relaxed);
                 }
@@ -259,14 +271,40 @@ fn problem(path: &Path, why: &str) -> String {
     format!("{name} is {why}")
 }
 
-fn patch(path: &Path, library: &Library, params: &SynthParams) -> Result<(), Trouble> {
+/// Gives every patch a name that no other of its collection has. The hardware tells two of the same
+/// name apart by their buttons, the list here by a number: "Lead", "Lead 2".
+fn targets(mut patches: Vec<PathBuf>) -> Vec<(PathBuf, String)> {
+    // Always in the same order, so that importing them again gives them the same names.
+    patches.sort();
+    patches.dedup();
+    let mut taken = HashSet::new();
+    let named = patches.into_iter().map(|path| {
+        let pack = super6::collection(&path).to_lowercase();
+        let (title, _) = super6::title(&path);
+        let mut name = title.clone();
+        let mut count = 1;
+        let file = |name: &str| preset::safe_name(name).unwrap_or_default().to_lowercase();
+        while !taken.insert((pack.clone(), file(&name))) {
+            count += 1;
+            name = format!("{title} {count}");
+        }
+        (path, name)
+    });
+    named.collect()
+}
+
+fn patch(path: &Path, name: &str, library: &Library, params: &SynthParams) -> Result<(), Trouble> {
     let bytes = std::fs::read(path).map_err(|e| Trouble::File(format!("unreadable ({e})")))?;
     let mut preset = super6::convert(&bytes, path, library).map_err(|r| match r {
         Refusal::NeedsWave(slot) => Trouble::Needs(slot),
         Refusal::NotAPatch => Trouble::File("not a patch".to_string()),
+        Refusal::UnknownLayout => {
+            Trouble::File("a kind of patch file this version cannot read".to_string())
+        }
     })?;
+    preset.name = name.to_string();
     match_loudness(&mut preset, params, library);
-    preset::save_imported(&preset)
+    preset::save_imported(&preset, &super6::earlier_name(path))
         .map(|_| ())
         .map_err(Trouble::File)
 }
@@ -390,13 +428,20 @@ mod tests {
         let report = bring(&source.join("banks"));
         assert_eq!((report.patches, report.waiting), (2, 0));
         let presets = preset::imported();
-        let places: Vec<&str> = presets.iter().map(|p| p.place.as_str()).collect();
-        assert_eq!(places, ["B1", "B2"]);
+        let list = |presets: &[Preset]| -> Vec<(String, String)> {
+            let both = |p: &Preset| (p.pack.clone(), p.name.clone());
+            presets.iter().map(both).collect()
+        };
+        let of = |pack: &str, name: &str| (pack.to_string(), name.to_string());
+        assert_eq!(
+            list(&presets),
+            [of("source", "Drawn"), of("source", "Plain")]
+        );
         let library = Library::open();
         assert_eq!(library.waves.len(), 1);
         assert_eq!(library.waves[0].name, "03 Ramp");
         assert_eq!(library.waves[0].pack, "Test Pack");
-        assert_eq!(presets[1].wave.as_ref().unwrap().id, library.waves[0].id);
+        assert_eq!(presets[0].wave.as_ref().unwrap().id, library.waves[0].id);
 
         // Both ended up at a usable level.
         let params = SynthParams::default();
@@ -416,6 +461,41 @@ mod tests {
         let report = bring(&source);
         assert_eq!((report.waves, report.known, report.patches), (0, 1, 2));
         assert_eq!(preset::imported().len(), 2);
+
+        // The same buttons and names in another collection replace nothing. Within one, a number
+        // keeps them apart, the same one every time.
+        let other = folder.join("Other Pack");
+        for bank in ["b1", "c1"] {
+            std::fs::create_dir_all(other.join(bank)).unwrap();
+            std::fs::write(other.join(bank).join("p1_Plain_XY.s6"), &plain).unwrap();
+        }
+        let all = [
+            of("Other Pack", "Plain"),
+            of("Other Pack", "Plain 2"),
+            of("source", "Drawn"),
+            of("source", "Plain"),
+        ];
+        for _ in 0..2 {
+            assert_eq!(bring(&other).patches, 2);
+            assert_eq!(list(&preset::imported()), all);
+        }
+
+        // What an earlier version stored stays, without its bank, until it is imported again.
+        let store = folder.join("presets").join("Imported");
+        std::fs::remove_dir_all(&store).unwrap();
+        std::fs::create_dir_all(&store).unwrap();
+        for name in ["Plain", "Other"] {
+            let mut old = Preset::new(name);
+            old.notes = "Converted from Super 6 patch B1. Plays the waveform X.".to_string();
+            std::fs::write(store.join(format!("B1 {name}.json")), old.to_json()).unwrap();
+        }
+        let old = preset::imported();
+        assert_eq!(list(&old), [of("", "Other"), of("", "Plain")]);
+        let notes = "Converted from a Super 6 patch. Plays the waveform X.";
+        assert_eq!(old[0].notes, notes);
+        bring(&banks.join("p1_Plain_XY.s6"));
+        let new = list(&preset::imported());
+        assert_eq!(new, [of("source", "Plain"), of("", "Other")]);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -439,6 +519,18 @@ mod tests {
             report.text(),
             "31 patches added. 33 patches were left out: they play waveforms 7 and 10, which are not \
              in your library. Import the waveforms first, then the patches again."
+        );
+        assert!(!report.is_clean());
+        report = Report {
+            failed: 1,
+            trouble: Some("a.s6 is not a patch".to_string()),
+            ..Report::default()
+        };
+        assert_eq!(report.text(), "Nothing imported: a.s6 is not a patch.");
+        report.patches = 2;
+        assert_eq!(
+            report.text(),
+            "2 patches added. 1 patch could not be imported: a.s6 is not a patch."
         );
         assert!(!report.is_clean());
     }

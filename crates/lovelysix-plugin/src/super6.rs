@@ -7,6 +7,7 @@
 //!
 //! A file holds six nearly identical copies of the patch, one per voice pair, which differ only in
 //! calibration. The first one is used. After them come the effects and copies of the waves in use.
+//! Newer firmware writes the same and adds something at the end, which is not needed here.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -15,9 +16,12 @@ use lovelysix_dsp::seq::DIVISIONS;
 use serde_json::Value;
 
 use crate::preset::{Preset, Route, WaveRef};
-use crate::waves::{fingerprint, numbered, unsigned, words, Library};
+use crate::waves::{fingerprint, numbered, pack, unsigned, words, Library};
 
+/// Bytes up to the end of the waves. The file may go on after them.
 const SIZE: usize = 36_224;
+/// Bytes in one copy of the patch.
+const COPY: usize = 3_200;
 const PATCH: usize = 0x60;
 const BINAURAL: usize = 0x4B60;
 const UNISON: usize = 0x4B61;
@@ -39,13 +43,27 @@ pub enum Refusal {
     /// The patch plays a wave the library does not have, in this slot of the hardware.
     NeedsWave(u8),
     NotAPatch,
+    /// A patch, but its settings are not where they are expected.
+    UnknownLayout,
 }
 
 struct File<'a>(&'a [u8]);
 
 impl File<'_> {
-    fn is_patch(bytes: &[u8]) -> bool {
-        bytes.len() == SIZE && bytes[PATCH..].starts_with(b"SUPER6 PATCH")
+    /// The patch has a header with the size of everything up to the waves, and that of a copy.
+    fn open(bytes: &[u8]) -> Result<File<'_>, Refusal> {
+        let head = bytes.get(PATCH..PATCH + 0x30).ok_or(Refusal::NotAPatch)?;
+        if !head.starts_with(b"SUPER6 PATCH") {
+            return Err(Refusal::NotAPatch);
+        }
+        let size = |at: usize| {
+            let low = u16::from_le_bytes([head[at], head[at + 1]]) as usize;
+            low | (u16::from_le_bytes([head[at + 2], head[at + 3]]) as usize) << 16
+        };
+        if bytes.len() < SIZE || size(0x28) != SIZE || size(0x2C) != COPY {
+            return Err(Refusal::UnknownLayout);
+        }
+        Ok(File(bytes))
     }
 
     fn word(&self, at: usize) -> f64 {
@@ -192,16 +210,47 @@ fn targets(one: bool, two: bool) -> Option<(&'static str, &'static [&'static str
     }
 }
 
-/// Bank and button on the hardware, such as "A1", from the folder and file name.
-fn place(path: &Path) -> Option<String> {
-    let folder = path.parent()?.file_name()?.to_string_lossy().to_uppercase();
-    let stem = path.file_stem()?.to_string_lossy();
-    let (button, _) = numbered(&stem, 'p')?;
-    let mut folder = folder.chars();
-    let bank = folder.next().filter(|c| ('A'..='H').contains(c))?;
-    let set = folder.as_str();
-    let single = set.is_empty() || set == "1";
-    (single && (1..=8).contains(&button)).then(|| format!("{bank}{button}"))
+/// Whether a folder is only a drawer of the hardware's memory, such as "a1" or "patch_banks".
+fn is_bank(folder: &str) -> bool {
+    let folder = folder.to_lowercase();
+    matches!(
+        folder.as_bytes(),
+        [b'a'..=b'h'] | [b'a'..=b'h', b'1'..=b'2']
+    ) || ["patch", "patches", "bank", "banks"].contains(&folder.as_str())
+        || folder.starts_with("patch_banks")
+}
+
+/// What to call a patch, and its author's initials. `p4_Test_Pad_XY.s6` becomes "Test Pad" by "XY".
+pub fn title(path: &Path) -> (String, String) {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let title = numbered(&stem, 'p').map_or(&*stem, |(_, rest)| rest);
+    let name = unsigned(title).replace('_', " ").trim().to_string();
+    let author = title.strip_prefix(unsigned(title)).unwrap_or_default();
+    let name = if name.is_empty() {
+        "Patch".to_string()
+    } else {
+        name
+    };
+    (name, author.trim_matches('_').to_string())
+}
+
+/// The collection a patch belongs to: the closest folder that has a name of its own.
+pub fn collection(path: &Path) -> String {
+    pack(path, is_bank)
+}
+
+/// The file name versions up to 0.2.0 gave a patch: bank and button of the hardware, then its name.
+pub fn earlier_name(path: &Path) -> String {
+    let place = || {
+        let folder = path.parent()?.file_name()?.to_string_lossy().to_uppercase();
+        let stem = path.file_stem()?.to_string_lossy();
+        let (button, _) = numbered(&stem, 'p')?;
+        let mut folder = folder.chars();
+        let bank = folder.next().filter(|c| ('A'..='H').contains(c))?;
+        let single = ["", "1"].contains(&folder.as_str());
+        (single && (1..=8).contains(&button)).then(|| format!("{bank}{button} "))
+    };
+    place().unwrap_or_default() + &title(path).0
 }
 
 /// Whether most of a cycle is its fundamental or noise-free; tells noise from a drawn wave.
@@ -215,12 +264,9 @@ fn is_noise(points: &[i16]) -> bool {
     steps > energy
 }
 
-/// Converts one file. `path` supplies the name and the place in the bank.
+/// Converts one file. `path` supplies the name and the collection.
 pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, Refusal> {
-    if !File::is_patch(bytes) {
-        return Err(Refusal::NotAPatch);
-    }
-    let f = File(bytes);
+    let f = File::open(bytes)?;
     let mut s = Sheet::default();
 
     // DDS 1.
@@ -367,8 +413,14 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
     s.number("vcf_cutoff", cutoff.clamp(20.0, 20_000.0));
     s.fader("vcf_res", f.part(0x080));
     s.pick("vcf_drive", f.switch(0x87B), &["OFF", "1", "2"]);
-    s.pick("hpf_mode", f.switch(0x87A), &["OFF", "MANUAL", "TRACK"]);
-    let high_pass = 20.0 * 2f64.powf(9.966 * f.part(0x8CE));
+    let high_pass = match (f.on(0x89B), f.on(0x89A)) {
+        (true, _) => "TRACK",
+        (_, true) => "MANUAL",
+        _ => "OFF",
+    };
+    s.label("hpf_mode", high_pass);
+    // The manual puts the usual setting, a little above the middle, at about 500 Hz.
+    let high_pass = 500.0 * 2f64.powf(9.966 * (f.part(0x8D0) - 0.53));
     s.number("hpf_cutoff", high_pass.clamp(20.0, 8_000.0));
     s.pick("vcf_key", key, &["OFF", "HALF", "FULL"]);
     let sweep = f.octaves(0x8B8);
@@ -409,6 +461,7 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
     let modes = ["POLY 1", "SOLO", "LEGATO", "UNISON", "POLY 2"];
     s.pick("voice_mode", f.switch(0x898), &modes);
     s.pick("unison", f.0[UNISON], &["3", "6", "OCT", "5TH", "MAJ"]);
+    s.fader("drift", f.part(0x8CE));
     // The modes that play one note at a time are always binaural there.
     let single = (1..=3).contains(&f.switch(0x898));
     s.toggle("binaural", f.0[BINAURAL] == 1 || single);
@@ -446,16 +499,8 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
     let lost = matrix(&f, &mut s);
 
     // Names and origin.
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let title = numbered(&stem, 'p').map_or(&*stem, |(_, rest)| rest);
-    let name = unsigned(title).replace('_', " ").trim().to_string();
-    let author = title.strip_prefix(unsigned(title)).unwrap_or_default();
-    let place = place(path).unwrap_or_default();
-    let mut notes = if place.is_empty() {
-        "Converted from a Super 6 patch.".to_string()
-    } else {
-        format!("Converted from Super 6 patch {place}.")
-    };
+    let (name, author) = title(path);
+    let mut notes = "Converted from a Super 6 patch.".to_string();
     if let Some(wave) = &wave {
         notes += &format!(" Plays the waveform {}.", wave.name);
     }
@@ -464,11 +509,11 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
         1 => notes += " One of its modulation routings has no counterpart here.",
         n => notes += &format!(" {n} of its modulation routings have no counterpart here."),
     }
-    let mut preset = Preset::new(if name.is_empty() { "Patch" } else { &name });
+    let mut preset = Preset::new(&name);
     preset.category = "Imported".to_string();
-    preset.author = author.trim_matches('_').to_string();
+    preset.author = author;
     preset.notes = notes;
-    preset.place = place;
+    preset.pack = collection(path);
     preset.params = s.params;
     preset.matrix = s.matrix;
     preset.wave = wave;
@@ -580,8 +625,10 @@ pub(crate) mod tests {
     pub(crate) fn sample() -> Vec<u8> {
         let mut file = vec![0; SIZE];
         for copy in 0..6 {
-            let at = PATCH + 3_200 * copy;
+            let at = PATCH + COPY * copy;
             file[at..at + 12].copy_from_slice(b"SUPER6 PATCH");
+            file[at + 0x28..at + 0x2C].copy_from_slice(&(SIZE as u32).to_le_bytes());
+            file[at + 0x2C..at + 0x30].copy_from_slice(&(COPY as u32).to_le_bytes());
         }
         let set = [
             (0x860, 18),
@@ -633,10 +680,67 @@ pub(crate) mod tests {
         check(&preset);
         assert_eq!(preset.name, "Test Pad");
         assert_eq!(preset.author, "XY");
-        assert_eq!(preset.place, "C4");
+        assert_eq!(preset.pack, "Mine");
         assert_eq!(preset.params["dds1_wave"], "SAW");
         assert_eq!(preset.params["dds2_range"], "8'");
         assert_eq!(preset.wave, None);
+        assert_eq!(preset.params["hpf_mode"], "OFF");
+    }
+
+    #[test]
+    fn high_pass_and_drift_arrive() {
+        let mut file = sample();
+        put(&mut file, PATCH + 0x8CE, 6_553);
+        put(&mut file, PATCH + 0x8D0, 17_367);
+        for (at, mode) in [(0x89A, "MANUAL"), (0x89B, "TRACK")] {
+            file[PATCH + at] = 1;
+            let preset = convert(&file, Path::new("x.s6"), &Library::default()).unwrap();
+            check(&preset);
+            assert_eq!(preset.params["hpf_mode"], mode);
+            let hz = preset.params["hpf_cutoff"].as_f64().unwrap();
+            assert!((490.0..510.0).contains(&hz), "{hz}");
+            assert_eq!(preset.params["drift"], 0.2);
+        }
+    }
+
+    #[test]
+    fn collections_have_names_and_banks_do_not() {
+        let path = |p: &str| p.split('/').collect::<std::path::PathBuf>();
+        for (at, name) in [
+            ("Some Pack/a1/p1_LO BRASS.s6", "Some Pack"),
+            ("Some Pack/patch_banks_a/H2/p1_x.s6", "Some Pack"),
+            ("Some Pack/p1_x.s6", "Some Pack"),
+            ("Downloads/b1/p1_x.s6", "Mine"),
+            ("patch_banks/b1/p1_x.s6", "Mine"),
+        ] {
+            assert_eq!(collection(&path(at)), name, "{at}");
+        }
+        assert_eq!(earlier_name(&path("x/c1/p4_Test_Pad_XY.s6")), "C4 Test Pad");
+        assert_eq!(earlier_name(&path("x/c2/p4_Test_Pad_XY.s6")), "Test Pad");
+        assert_eq!(title(&path("a1/p3_.s6")).0, "Patch");
+    }
+
+    #[test]
+    fn newer_firmware_adds_bytes_at_the_end() {
+        let path = Path::new("x.s6");
+        let library = Library::default();
+        let old = sample();
+        let mut new = old.clone();
+        new[..8].copy_from_slice(b"yourname");
+        new.resize(36_416, 0x25);
+        let expected = convert(&old, path, &library).unwrap();
+        assert_eq!(convert(&new, path, &library).unwrap(), expected);
+
+        // Too short, or laid out differently: better no sound than a wrong one.
+        for (at, value) in [(PATCH + 0x28, 0), (PATCH + 0x2C, 0)] {
+            let mut odd = new.clone();
+            odd[at] = value;
+            odd[at + 1] = 0x10;
+            let refused = convert(&odd, path, &library);
+            assert_eq!(refused, Err(Refusal::UnknownLayout));
+        }
+        let refused = convert(&old[..SIZE - 1], path, &library);
+        assert_eq!(refused, Err(Refusal::UnknownLayout));
     }
 
     #[test]
