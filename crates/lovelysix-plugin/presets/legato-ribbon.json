@@ -7,7 +7,7 @@
   "notes": "A soft Super Wave lead for long glides. Vibrato on the wheel, brightness on touch.",
   "params": {
     "chorus": "I",
-    "dds1_detune": 0.5,
+    "dds1_detune": 0.354,
     "dds1_super": "HALF",
     "dds1_wave": "SQUARE",
     "dds2_range": "8'",

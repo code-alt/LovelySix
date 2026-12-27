@@ -24,10 +24,8 @@
     "lfo1_wave": "SINE",
     "lfo2_pitch": 0,
     "lfo2_rate": 0.7,
-    "lfo2_trigger": "ON",
-    "lfo2_vca": 0.3,
     "mix": 0.4,
-    "vca_level": 1,
+    "vca_level": 0.85,
     "vcf_cutoff": 1046.5,
     "vcf_drive": "2",
     "vcf_key": "FULL",
@@ -35,10 +33,12 @@
     "vcf_res": 0.6
   },
   "matrix": [
+    { "from": "LFO 2", "to": "LEVEL", "amount": 0.1765 },
     { "from": "ENV 2", "to": "LEVEL", "amount": 1 },
     { "from": "LFO 1", "to": "PAN", "amount": 0.3 },
     { "from": "LFO 2", "to": "FREQ", "amount": 0.12 },
     { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
-    { "from": "TOUCH", "to": "RES", "amount": 0.15 }
+    { "from": "TOUCH", "to": "RES", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

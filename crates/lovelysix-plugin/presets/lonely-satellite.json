@@ -28,9 +28,8 @@
     "lfo1_rate": 0.2,
     "lfo1_wave": "SINE",
     "lfo2_delay": 0.9,
-    "lfo2_pitch": 0.22,
+    "lfo2_pitch": 0,
     "lfo2_rate": 4.8,
-    "lfo2_trigger": "ON",
     "mix": 0.3,
     "vca_level": 1,
     "vcf_cutoff": 1800,
@@ -40,9 +39,12 @@
     "voice_mode": "SOLO"
   },
   "matrix": [
+    { "from": "LFO 2", "to": "DDS 1", "amount": 0.1386 },
+    { "from": "LFO 2", "to": "DDS 2", "amount": 0.1386 },
     { "from": "LFO 1", "to": "WAVE", "amount": 0.08 },
     { "from": "LFO 1", "to": "PAN", "amount": 0.25 },
     { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
-    { "from": "WHEEL", "to": "FREQ", "amount": 0.3 }
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

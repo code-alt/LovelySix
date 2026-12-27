@@ -9,14 +9,14 @@ use egui_baseview::egui::{
 };
 use lovelysix_dsp::fx::{delay_division, delay_seconds, synced_delay};
 use lovelysix_dsp::lfo;
-use lovelysix_dsp::matrix::{DESTS, DEST_NAMES, SOURCES, SOURCE_NAMES};
+use lovelysix_dsp::matrix::{DEST_NAMES, SOURCES, SOURCE_NAMES};
 use lovelysix_dsp::seq::{division_at, Step, DIVISIONS, STEPS};
 use lovelysix_dsp::wavetable::{self, WaveBank, WAVE_NAMES};
 use nih_plug::prelude::*;
 
 use crate::import::Job;
 use crate::keyboard::Keyboard;
-use crate::params::{hertz_text, seconds_text, LfoRange, Super, SynthParams, Wave1};
+use crate::params::{hertz_text, seconds_text, LfoRange, Super, SynthParams, Trigger, Wave1};
 use crate::preset::{self, Preset};
 use crate::shared::Shared;
 use crate::waves::{Library, Wave};
@@ -104,6 +104,9 @@ pub struct Panel {
     clicked: Option<u8>,
     pitch: f32,
     wheel: f32,
+    pedal: f32,
+    /// Columns of the matrix on show.
+    pub page: usize,
     step: usize,
     meters: [f32; 2],
 }
@@ -132,6 +135,8 @@ impl Panel {
             clicked: None,
             pitch: 0.0,
             wheel: 0.0,
+            pedal: 0.0,
+            page: 0,
             step: 0,
             meters: [0.0; 2],
         }
@@ -349,7 +354,7 @@ pub fn draw(ctx: &egui::Context, setter: &ParamSetter, panel: &mut Panel) {
             vcf(&mut kit, p, row.rest());
 
             let mut row = Row::new(8.0, 271.0, 210.0, GAP);
-            voice(&mut kit, p, row.next(286.0));
+            voice(&mut kit, p, &panel.shared, row.next(286.0));
             lfo2(&mut kit, p, row.next(251.0));
             vca(&mut kit, p, row.next(148.0));
             env1(&mut kit, p, panel, row.next(234.0));
@@ -357,7 +362,7 @@ pub fn draw(ctx: &egui::Context, setter: &ParamSetter, panel: &mut Panel) {
             effects(&mut kit, p, panel, row.rest());
 
             let mut row = Row::new(8.0, 486.0, 206.0, GAP);
-            matrix(&mut kit, p, row.next(540.0));
+            matrix(&mut kit, p, panel, row.next(540.0));
             sequencer(&mut kit, p, panel, row.rest());
 
             let mut row = Row::new(8.0, 697.0, 95.0, GAP);
@@ -696,7 +701,7 @@ fn vcf(kit: &mut Kit, p: &SynthParams, r: Rect) {
     kit.switch(&q.key, b.min + vec2(0.0, h + 8.0), 58.0, "KEY TRACK", AMBER);
 }
 
-fn voice(kit: &mut Kit, p: &SynthParams, r: Rect) {
+fn voice(kit: &mut Kit, p: &SynthParams, shared: &Shared, r: Rect) {
     let mut c = Columns::new(plate(kit.painter(), r, "VOICE", IRIS));
     let q = &p.voice;
     let a = c.next(62.0);
@@ -712,7 +717,13 @@ fn voice(kit: &mut Kit, p: &SynthParams, r: Rect) {
         (false, true) => ("24 VOICES", "24 MONO"),
     };
     kit.toggle_reading(&q.double, button(24.0), name, IRIS, Some(text.to_string()));
-    kit.toggle(&q.mpe, button(47.0), "MPE", IRIS);
+    let lit = q.mpe.value() || shared.mpe.load(Relaxed);
+    let detected = lit && !q.mpe.value();
+    let text = detected.then(|| "ON (DETECTED)".to_string());
+    if kit.toggle_lit(&q.mpe, button(47.0), "MPE", IRIS, text, lit) && lit {
+        shared.mpe.store(false, Relaxed);
+        shared.mpe_off.store(true, Relaxed);
+    }
     let h = kit.switch(
         &q.bend_target,
         b.min + vec2(0.0, 71.0),
@@ -743,13 +754,19 @@ fn lfo2(kit: &mut Kit, p: &SynthParams, r: Rect) {
     kit.slider(&q.vca, c.next(FADER), "VCA", TEAL, None);
     let a = c.next(62.0).translate(vec2(3.0, 0.0));
     let h = kit.switch(&q.trigger, a.min, 60.0, "DEPTH BY", TEAL);
-    kit.switch(
+    let h2 = kit.switch(
         &q.target,
         a.min + vec2(0.0, h + 8.0),
         60.0,
         "PITCH TO",
         TEAL,
     );
+    if q.trigger.value() == Trigger::On {
+        for (i, text) in ["ON: pressure", "bends notes"].into_iter().enumerate() {
+            let at = a.min + vec2(0.0, h + h2 + 16.0 + 13.0 * i as f32);
+            label(kit.painter(), at, Align2::LEFT_TOP, text, 10.0, FAINT);
+        }
+    }
 }
 
 fn vca(kit: &mut Kit, p: &SynthParams, r: Rect) {
@@ -817,16 +834,67 @@ fn effects(kit: &mut Kit, p: &SynthParams, panel: &Panel, r: Rect) {
     kit.slider(&q.level, c.next(35.0), "LEVEL", IRIS, None);
 }
 
-fn matrix(kit: &mut Kit, p: &SynthParams, r: Rect) {
+/// The matrix has more columns than fit, so they are on pages: title, first column, colour of each.
+const PAGES: [(&str, &str, &[Color32]); 3] = [
+    (
+        "SOUND",
+        "PITCH, WAVES, FILTER AND LEVEL",
+        &[
+            CORAL, CORAL, CORAL, CORAL, CORAL, CORAL, CORAL, AMBER, AMBER, ROSE, ROSE, TEAL,
+        ],
+    ),
+    (
+        "ENVELOPES",
+        "ENVELOPE TIMES, SUSTAIN AND GLIDE",
+        &[
+            ROSE, ROSE, ROSE, ROSE, ROSE, AMBER, AMBER, AMBER, AMBER, IRIS,
+        ],
+    ),
+    (
+        "DEPTHS",
+        "MODULATION DEPTHS, LFOS AND DELAY",
+        &[
+            CORAL, AMBER, AMBER, AMBER, ROSE, TEAL, TEAL, TEAL, TEAL, IRIS, IRIS, IRIS,
+        ],
+    ),
+];
+
+fn matrix(kit: &mut Kit, p: &SynthParams, panel: &mut Panel, r: Rect) {
     let area = plate(kit.painter(), r, "MODULATION MATRIX", TEAL);
-    let colors = [
-        CORAL, CORAL, CORAL, CORAL, CORAL, CORAL, CORAL, AMBER, AMBER, ROSE, ROSE, TEAL,
-    ];
+    let mut first = 0;
+    let mut shown = 0..0;
+    for (i, (name, hint, colors)) in PAGES.iter().enumerate() {
+        let columns = first..first + colors.len();
+        first = columns.end;
+        let at = pos2(
+            area.right() - 84.0 * (PAGES.len() - i) as f32 + 4.0,
+            r.top() + 4.0,
+        );
+        let tab = Rect::from_min_size(at, vec2(80.0, 16.0));
+        if kit.push(tab, name, TEAL, panel.page == i, hint) {
+            panel.page = i;
+        }
+        // A light on pages that are in use, so nothing works out of sight.
+        let used = p
+            .matrix
+            .cells
+            .iter()
+            .any(|row| row[columns.clone()].iter().any(|c| c.value() != 0.0));
+        if used {
+            let at = pos2(tab.right() - 7.0, tab.center().y);
+            kit.painter().circle_filled(at, 2.0, AMBER);
+        }
+        if panel.page == i {
+            shown = columns;
+        }
+    }
+    let colors = PAGES[panel.page].2;
     let left = area.left() + 44.0;
-    let (w, h) = ((area.right() - left) / DESTS as f32, 16.0);
     let top = area.top() + 14.0;
-    for (d, name) in DEST_NAMES.iter().enumerate() {
-        let at = pos2(left + w * (d as f32 + 0.5), area.top() - 1.0);
+    let w = (area.right() - left) / shown.len() as f32;
+    let h = (area.bottom() + 2.0 - top) / SOURCES as f32;
+    for (i, name) in DEST_NAMES[shown.clone()].iter().enumerate() {
+        let at = pos2(left + w * (i as f32 + 0.5), area.top() - 1.0);
         label(kit.painter(), at, Align2::CENTER_TOP, name, 10.0, INK);
     }
     for s in 0..SOURCES {
@@ -840,9 +908,9 @@ fn matrix(kit: &mut Kit, p: &SynthParams, r: Rect) {
             10.5,
             INK,
         );
-        for d in 0..DESTS {
-            let cell = Rect::from_min_size(pos2(left + w * d as f32, y), vec2(w, h));
-            kit.cell(&p.matrix.cells[s][d], cell, colors[d]);
+        for (i, cell) in p.matrix.cells[s][shown.clone()].iter().enumerate() {
+            let at = Rect::from_min_size(pos2(left + w * i as f32, y), vec2(w, h));
+            kit.cell(cell, at, colors[i]);
         }
     }
 }
@@ -1072,8 +1140,13 @@ fn keyboard(kit: &mut Kit, p: &SynthParams, panel: &mut Panel, r: Rect) {
     painter.rect_stroke(r, 5.0, pen(1.0, PLATE_EDGE), StrokeKind::Inside);
     let area = r.shrink2(vec2(8.0, 6.0));
 
-    // Wheels. The pitch wheel springs back.
-    for (i, name) in ["PITCH", "MOD"].into_iter().enumerate() {
+    // Wheels and the expression pedal. The pitch wheel springs back.
+    let strips = [
+        ("PITCH", "WHEEL"),
+        ("MOD", "WHEEL"),
+        ("PEDAL", "EXPRESSION"),
+    ];
+    for (i, (name, kind)) in strips.into_iter().enumerate() {
         let slot = Rect::from_min_size(
             area.min + vec2(4.0 + 38.0 * i as f32, 1.0),
             vec2(26.0, area.height() - 16.0),
@@ -1081,10 +1154,10 @@ fn keyboard(kit: &mut Kit, p: &SynthParams, panel: &mut Panel, r: Rect) {
         let response = kit
             .ui
             .interact(slot, Id::new(("wheel", i)), Sense::click_and_drag());
-        let value = if i == 0 {
-            &mut panel.pitch
-        } else {
-            &mut panel.wheel
+        let value = match i {
+            0 => &mut panel.pitch,
+            1 => &mut panel.wheel,
+            _ => &mut panel.pedal,
         };
         let before = *value;
         if response.dragged() {
@@ -1106,13 +1179,13 @@ fn keyboard(kit: &mut Kit, p: &SynthParams, panel: &mut Panel, r: Rect) {
                 let raw = (value * 8_191.0 + 8_192.0).round().clamp(0.0, 16_383.0) as u16;
                 [0xE0, (raw & 127) as u8, (raw >> 7) as u8]
             } else {
-                [0xB0, 1, (value * 127.0).round() as u8]
+                [0xB0, [0, 1, 11][i], (value * 127.0).round() as u8]
             };
             panel.shared.inbox.push(message);
         }
         if response.hovered() || response.dragged() {
             kit.readout = Some(Readout {
-                name: format!("{name} WHEEL"),
+                name: format!("{name} {kind}"),
                 value: format!("{:.0}%", value * 100.0),
             });
         }
@@ -1130,7 +1203,7 @@ fn keyboard(kit: &mut Kit, p: &SynthParams, panel: &mut Panel, r: Rect) {
         painter.hline(
             slot.x_range().shrink(3.0),
             y,
-            pen(3.0, if i == 0 { IRIS } else { TEAL }),
+            pen(3.0, [IRIS, TEAL, AMBER][i]),
         );
         let at = pos2(slot.center().x, area.bottom() + 1.0);
         label(&painter, at, Align2::CENTER_BOTTOM, name, 10.5, INK);
@@ -1168,7 +1241,7 @@ fn keyboard(kit: &mut Kit, p: &SynthParams, panel: &mut Panel, r: Rect) {
 
     // The keys.
     let keys = Rect::from_min_max(
-        pos2(area.left() + 86.0, area.top()),
+        pos2(area.left() + 124.0, area.top()),
         pos2(out.left() - 8.0, area.bottom()),
     );
     let w = keys.width() / WHITE_KEYS as f32;

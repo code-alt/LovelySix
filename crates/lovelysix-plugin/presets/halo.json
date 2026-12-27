@@ -7,7 +7,7 @@
   "notes": "Glass and air, high up. A slow tremolo fades in after a few seconds and trades sides.",
   "params": {
     "chorus": "I+II",
-    "dds1_detune": 0.3,
+    "dds1_detune": 0.212,
     "dds1_morph": 2,
     "dds1_super": "HALF",
     "dds1_wave": "WAVE",
@@ -43,6 +43,8 @@
   "matrix": [
     { "from": "ENV 1", "to": "WAVE", "amount": 0.08 },
     { "from": "LFO 1", "to": "PAN", "amount": 0.2 },
-    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 }
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

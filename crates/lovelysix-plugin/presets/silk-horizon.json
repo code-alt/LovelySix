@@ -7,7 +7,7 @@
   "notes": "A section that gathers from both sides, each ear on its own slow swell. Wide chords suit it best.",
   "params": {
     "chorus": "II",
-    "dds1_detune": 0.28,
+    "dds1_detune": 0.198,
     "dds1_super": "HALF",
     "dds1_wave": "SAW",
     "dds2_range": "8'",
@@ -32,9 +32,8 @@
     "lfo1_rate": 0.4,
     "lfo1_wave": "SINE",
     "lfo2_delay": 1.2,
-    "lfo2_pitch": 0.17,
+    "lfo2_pitch": 0,
     "lfo2_rate": 5.2,
-    "lfo2_trigger": "ON",
     "mix": 0.42,
     "mod_pwm": 0.35,
     "vca_level": 0.67,
@@ -44,8 +43,11 @@
     "vcf_res": 0.08
   },
   "matrix": [
+    { "from": "LFO 2", "to": "DDS 1", "amount": 0.1071 },
+    { "from": "LFO 2", "to": "DDS 2", "amount": 0.1071 },
     { "from": "LFO 1", "to": "PAN", "amount": 0.2 },
     { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
-    { "from": "TOUCH", "to": "FREQ", "amount": 0.35 }
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.35 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

@@ -79,21 +79,13 @@ jobs:
           for b in target/bundled/*; do codesign --verify --deep --strict "$b"; done
           lipo -archs target/bundled/LovelySix.vst3/Contents/MacOS/LovelySix
 
+      # GitHub's Macs have no graphics card, so the window has a job of its own.
       - name: Validate the VST3
         run: |
           curl -sSL -o "$RUNNER_TEMP/pluginval.zip" https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
           unzip -q "$RUNNER_TEMP/pluginval.zip" -d "$RUNNER_TEMP"
-          "$RUNNER_TEMP/pluginval.app/Contents/MacOS/pluginval" --strictness-level 10 --validate-in-process --validate "$PWD/target/bundled/LovelySix.vst3" > pluginval.txt || { tail -40 pluginval.txt; exit 1; }
+          "$RUNNER_TEMP/pluginval.app/Contents/MacOS/pluginval" --strictness-level 10 --skip-gui-tests --validate-in-process --validate "$PWD/target/bundled/LovelySix.vst3" > pluginval.txt || { tail -40 pluginval.txt; exit 1; }
           tail -5 pluginval.txt
-
-      - name: Start the app
-        run: |
-          ./target/bundled/LovelySix.app/Contents/MacOS/LovelySix --backend dummy > app.txt 2>&1 &
-          sleep 8
-          screencapture -x app.png || true
-          cat app.txt
-          kill -0 $!
-          kill $!
 
       - name: Package
         run: |
@@ -104,20 +96,54 @@ jobs:
           ditto -c -k package LovelySix-macos.zip
 
       - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: macos-app-picture
-          path: app.png
-          if-no-files-found: ignore
-
-      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: LovelySix-macos.zip
 
+  macos-window:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update Rust
+        run: rustup update stable --no-self-update
+
+      # Allows Apple's software renderer. Only this test uses the result.
+      - name: Build for a machine without a graphics card
+        run: |
+          cargo fetch --locked
+          sed -i '' '/NSOpenGLPFAAccelerated as u32,/d' ~/.cargo/git/checkouts/baseview-*/*/src/gl/macos.rs
+          cargo xtask bundle lovelysix-plugin --release --locked
+
+      - name: Start the app
+        run: |
+          ./target/bundled/LovelySix.app/Contents/MacOS/LovelySix --backend dummy > app.txt 2>&1 &
+          sleep 10
+          screencapture -x app.png || true
+          cat app.txt
+          kill -0 $!
+          kill $!
+
+      - name: Validate the VST3 with its window
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/pluginval.zip" https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q "$RUNNER_TEMP/pluginval.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/pluginval.app/Contents/MacOS/pluginval" --strictness-level 10 --validate-in-process --validate "$PWD/target/bundled/LovelySix.vst3" > pluginval.txt || { tail -40 pluginval.txt; exit 1; }
+          tail -5 pluginval.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: picture-${{ matrix.os }}
+          path: app.png
+
   publish:
     if: github.ref_type == 'tag'
-    needs: [windows, macos]
+    needs: [windows, macos, macos-window]
     runs-on: ubuntu-latest
     permissions:
       contents: write

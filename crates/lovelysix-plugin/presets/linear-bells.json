@@ -33,6 +33,8 @@
   },
   "matrix": [
     { "from": "ENV 1", "to": "X-MOD", "amount": 0.42 },
-    { "from": "VEL", "to": "X-MOD", "amount": 0.12 }
+    { "from": "VEL", "to": "X-MOD", "amount": 0.12 },
+    { "from": "TOUCH", "to": "X-MOD", "amount": 0.2 },
+    { "from": "SLIDE", "to": "X-MOD", "amount": 0.15 }
   ]
 }

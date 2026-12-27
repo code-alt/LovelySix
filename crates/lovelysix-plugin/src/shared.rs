@@ -105,6 +105,10 @@ pub struct Shared {
     pub tempo: Level,
     /// Set just before a preset is loaded: whatever still sounds belongs to the old one.
     pub new_patch: AtomicBool,
+    /// MPE is in use, whether by the panel's button or because the host or controller asked.
+    pub mpe: AtomicBool,
+    /// The player has switched MPE off by hand, whatever the host asked.
+    pub mpe_off: AtomicBool,
     keys: [AtomicU64; 2],
 }
 

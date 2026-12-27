@@ -29,9 +29,8 @@
     "lfo1_rate": 0.4,
     "lfo1_wave": "TRI",
     "lfo2_delay": 0.9,
-    "lfo2_pitch": 0.16,
+    "lfo2_pitch": 0,
     "lfo2_rate": 5.2,
-    "lfo2_trigger": "ON",
     "mix": 0.3,
     "mod_pwm": 0.3,
     "vca_level": 0.69,
@@ -41,8 +40,12 @@
     "vcf_res": 0.08
   },
   "matrix": [
+    { "from": "LFO 2", "to": "DDS 1", "amount": 0.1008 },
+    { "from": "LFO 2", "to": "DDS 2", "amount": 0.1008 },
     { "from": "VEL", "to": "FREQ", "amount": 0.3 },
     { "from": "LFO 1", "to": "PAN", "amount": 0.15 },
-    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 }
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

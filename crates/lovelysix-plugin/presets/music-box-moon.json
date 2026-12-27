@@ -38,6 +38,8 @@
   "matrix": [
     { "from": "NOTE", "to": "PAN", "amount": 0.35 },
     { "from": "ENV 1", "to": "MIX", "amount": 0.25 },
-    { "from": "WHEEL", "to": "WAVE", "amount": 0.3 }
+    { "from": "WHEEL", "to": "WAVE", "amount": 0.3 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

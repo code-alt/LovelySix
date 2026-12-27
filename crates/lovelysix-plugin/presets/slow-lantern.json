@@ -38,6 +38,8 @@
     "vcf_res": 0.22
   },
   "matrix": [
-    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 }
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

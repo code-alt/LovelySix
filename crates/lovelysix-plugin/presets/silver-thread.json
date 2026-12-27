@@ -24,9 +24,8 @@
     "env2_sustain": 0.9,
     "glide": 0.12,
     "lfo2_delay": 0.5,
-    "lfo2_pitch": 0.22,
+    "lfo2_pitch": 0,
     "lfo2_rate": 5.6,
-    "lfo2_trigger": "ON",
     "mix": 0.12,
     "mod_cross": 0.05,
     "mod_linear": true,
@@ -38,8 +37,11 @@
     "voice_mode": "SOLO"
   },
   "matrix": [
+    { "from": "LFO 2", "to": "DDS 1", "amount": 0.1386 },
+    { "from": "LFO 2", "to": "DDS 2", "amount": 0.1386 },
     { "from": "ENV 1", "to": "X-MOD", "amount": 0.1 },
     { "from": "TOUCH", "to": "X-MOD", "amount": 0.25 },
-    { "from": "WHEEL", "to": "X-MOD", "amount": 0.2 }
+    { "from": "WHEEL", "to": "X-MOD", "amount": 0.2 },
+    { "from": "SLIDE", "to": "MIX", "amount": 0.2 }
   ]
 }

@@ -16,14 +16,15 @@
     "delay_level": 0.1,
     "delay_time": 0.45,
     "drift": 0.2,
-    "env2_release": 0.08,
+    "env2_attack": 0.001,
+    "env2_release": 0.35,
+    "env2_sustain": 1,
     "lfo1_phase": 0.25,
     "lfo1_rate": 0.42,
     "lfo1_wave": "SINE",
     "lfo2_pitch": 0,
     "mix": 0.25,
     "vca_dyn": "OFF",
-    "vca_env": "GATE+R",
     "vca_level": 0.8,
     "vca_lfo1": 0.2,
     "vcf_cutoff": 5200,
@@ -33,6 +34,8 @@
   "matrix": [
     { "from": "WHEEL", "to": "RATE", "amount": 0.5 },
     { "from": "LFO 1", "to": "PAN", "amount": 0.2 },
-    { "from": "LFO 1", "to": "FREQ", "amount": 0.12 }
+    { "from": "LFO 1", "to": "FREQ", "amount": 0.12 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

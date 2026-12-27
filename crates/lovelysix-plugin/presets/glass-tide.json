@@ -7,7 +7,7 @@
   "notes": "Two copies of a slowly turning wave, a quarter cycle apart, one per ear. Touch brightens it.",
   "params": {
     "chorus": "II",
-    "dds1_detune": 0.35,
+    "dds1_detune": 0.247,
     "dds1_morph": 5.5,
     "dds1_super": "HALF",
     "dds1_wave": "WAVE",
@@ -34,6 +34,7 @@
   "matrix": [
     { "from": "LFO 1", "to": "WAVE", "amount": 0.28 },
     { "from": "TOUCH", "to": "FREQ", "amount": 0.4 },
-    { "from": "LFO 1", "to": "PAN", "amount": 0.25 }
+    { "from": "LFO 1", "to": "PAN", "amount": 0.25 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

@@ -36,6 +36,8 @@
   },
   "matrix": [
     { "from": "VEL", "to": "FREQ", "amount": 0.25 },
-    { "from": "WHEEL", "to": "RES", "amount": 0.4 }
+    { "from": "WHEEL", "to": "RES", "amount": 0.4 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

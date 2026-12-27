@@ -7,7 +7,7 @@
   "notes": "A wide stack with an octave below, for short chords and big endings.",
   "params": {
     "chorus": "I",
-    "dds1_detune": 0.5,
+    "dds1_detune": 0.354,
     "dds1_super": "HALF",
     "dds1_wave": "SAW",
     "dds2_range": "16'",
@@ -37,6 +37,8 @@
   },
   "matrix": [
     { "from": "VEL", "to": "FREQ", "amount": 0.3 },
-    { "from": "WHEEL", "to": "DETUNE", "amount": 0.4 }
+    { "from": "WHEEL", "to": "DETUNE", "amount": 0.283 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

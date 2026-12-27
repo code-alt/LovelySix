@@ -44,6 +44,7 @@
     { "from": "LFO 1", "to": "WAVE", "amount": 0.16 },
     { "from": "LFO 1", "to": "PAN", "amount": 0.22 },
     { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
-    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 }
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

@@ -6,7 +6,7 @@
   "author": "LovelySix",
   "notes": "A round square an octave down with a warm saw on top. The wheel lets the light in.",
   "params": {
-    "dds1_detune": 0.12,
+    "dds1_detune": 0.085,
     "dds1_super": "HALF",
     "dds1_wave": "SAW",
     "dds2_range": "16'",
@@ -37,6 +37,8 @@
   },
   "matrix": [
     { "from": "VEL", "to": "FREQ", "amount": 0.2 },
-    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 }
+    { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }

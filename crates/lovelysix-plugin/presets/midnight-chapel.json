@@ -7,7 +7,7 @@
   "notes": "A small pipe organ after closing time, turning slowly. The wheel speeds up the rotor.",
   "params": {
     "chorus": "II",
-    "dds1_detune": 0.12,
+    "dds1_detune": 0.085,
     "dds1_morph": 0,
     "dds1_super": "HALF",
     "dds1_wave": "WAVE",
@@ -36,6 +36,7 @@
   "matrix": [
     { "from": "LFO 1", "to": "PAN", "amount": 0.3 },
     { "from": "WHEEL", "to": "RATE", "amount": 0.5 },
-    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 }
+    { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
+    { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]
 }
