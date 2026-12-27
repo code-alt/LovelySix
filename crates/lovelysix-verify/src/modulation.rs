@@ -365,18 +365,18 @@ fn performance() -> Vec<Outcome> {
     // Bend, per-note tuning and MPE, all measured as pitch.
     let mut p = tone();
     p.bend.range = 7.0;
-    let heard = |prepare: &dyn Fn(&mut SynthLayer)| {
-        let mut s = layer(&p, OS);
+    let heard = |p: &LayerParams, prepare: &dyn Fn(&mut SynthLayer)| {
+        let mut s = layer(p, OS);
         prepare(&mut s);
         let mut x = Stereo::silence(48_000);
         play(&mut s, &mut x, 0..48_000);
         cents(pitch(&x.skip(0.1).left), base)
     };
-    let bend = heard(&|s| {
+    let bend = heard(&p, &|s| {
         s.note_on(NoteId::new(0, 72), 1.0);
         s.pitch_bend(0, 1.0);
     });
-    let mpe = heard(&|s| {
+    let mpe = heard(&p, &|s| {
         s.set_mpe(true);
         s.note_on(NoteId::new(3, 72), 1.0);
         s.pitch_bend(3, 5.0 / 48.0);
@@ -386,6 +386,39 @@ fn performance() -> Vec<Outcome> {
         "pitch bend and MPE bend",
         (bend - 700.0).abs() < 2.0 && (mpe - 500.0).abs() < 2.0,
         format!("{bend:+.1} (wanted +700) and {mpe:+.1} cents (wanted +500)"),
+    ));
+
+    // The left half of the bender counts downwards, so the same amount lowers there and raises on
+    // the right. An amount of 0.63 is an octave.
+    let mut q = p;
+    q.bend.range = 0.0;
+    q.matrix.set(Source::BendLeft, Dest::Pitch1, 0.25f32.cbrt());
+    let halves = [-1.0, 1.0].map(|to| {
+        heard(&q, &|s| {
+            s.note_on(NoteId::new(0, 72), 1.0);
+            s.pitch_bend(0, to);
+        })
+    });
+    q.bend.range = 7.0;
+    q.matrix = Matrix::default();
+    let pressed = [Lfo2Trigger::Wheel, Lfo2Trigger::On].map(|trigger| {
+        q.lfo2.trigger = trigger;
+        q.lfo2.pitch = 0.0;
+        heard(&q, &|s| {
+            s.note_on(NoteId::new(0, 72), 1.0);
+            s.channel_pressure(0, 1.0);
+        })
+    });
+    out.push(outcome(
+        "bender halves and aftertouch as a bender",
+        (halves[0] + 1_200.0).abs() < 2.0
+            && halves[1].abs() < 2.0
+            && pressed[0].abs() < 2.0
+            && (pressed[1] - 700.0).abs() < 2.0,
+        format!(
+            "left {:+.0}, right {:+.0} (wanted -1200, 0); pressure {:+.0}, with LFO 2 ON {:+.0} cents (wanted 0, +700)",
+            halves[0], halves[1], pressed[0], pressed[1]
+        ),
     ));
 
     p.voice.mode = lovelysix_dsp::params::VoiceMode::Legato;
@@ -426,19 +459,50 @@ fn busy() -> LayerParams {
     p.lfo2.trigger = Lfo2Trigger::On;
     p.lfo2.pitch = 0.0;
     p.vcf.lfo1 = 0.2;
+    // The slow routes move times and depths, so those need something to move too.
+    p.voice.mode = lovelysix_dsp::params::VoiceMode::Solo;
+    p.voice.glide = 0.03;
+    p.env1.delay = 0.01;
+    p.env1.attack = 0.05;
+    p.env2.attack = 0.04;
+    p.lfo1.phase = 0.3;
+    p.lfo1.delay = 0.03;
+    p.lfo2.delay = 0.03;
+    p.vcf.dds2 = 0.2;
+    p.env1.sustain = 0.4;
+    p.env1.release = 0.1;
+    p.env2.decay = 0.1;
+    p.env2.sustain = 0.6;
+    p.env2.release = 0.1;
+    p.dds_mod.lfo1_pitch = 0.2;
+    p.vcf.env = 0.3;
+    p.vca.lfo1 = 0.2;
+    p.lfo2.pitch = 0.3;
+    p.lfo2.hz = 7.0;
+    p.fx.delay_time = 0.25;
+    p.fx.delay_feedback = 0.4;
+    p.fx.delay_level = 0.4;
     p
 }
 
 fn routing() -> Vec<Outcome> {
-    let render = |p: &LayerParams| {
+    let render = |p: &LayerParams, bend: f32| {
         let mut s = layer(p, OS);
         s.mod_wheel(0.8);
-        s.channel_pressure(0, 0.7);
+        s.channel_pressure(0, 0.2);
         s.slide(0, 0.9);
+        s.expression_pedal(0.7);
+        s.pitch_bend(0, bend);
         s.snap_params();
-        s.note_on(NoteId::new(0, 67), 0.8);
-        let mut x = Stereo::silence(12_000);
-        play(&mut s, &mut x, 0..12_000);
+        // The second note glides and starts while the envelopes and LFOs are under way.
+        let mut x = Stereo::silence(16_000);
+        s.note_on(NoteId::new(0, 62), 0.8);
+        play(&mut s, &mut x, 0..6_000);
+        s.note_on(NoteId::new(0, 74), 0.8);
+        play(&mut s, &mut x, 6_000..11_000);
+        s.note_off(NoteId::new(0, 74));
+        s.note_off(NoteId::new(0, 62));
+        play(&mut s, &mut x, 11_000..16_000);
         x
     };
     let difference = |a: &Stereo, b: &Stereo| {
@@ -448,15 +512,17 @@ fn routing() -> Vec<Outcome> {
     };
     let mut out = Vec::new();
     let plain = busy();
-    let reference = render(&plain);
-    let same = difference(&reference, &render(&plain));
+    let references = [-0.8, 0.8].map(|bend| render(&plain, bend));
+    let same = difference(&references[1], &render(&plain, 0.8));
 
     let (mut dead, mut weakest) = (Vec::new(), (f64::MAX, String::new()));
     for s in 0..SOURCES {
         for d in 0..DESTS {
             let mut p = plain;
             p.matrix.0[s][d] = 0.7;
-            let change = difference(&reference, &render(&p));
+            let left = s == Source::BendLeft as usize;
+            let bend = if left { -0.8 } else { 0.8 };
+            let change = difference(&references[!left as usize], &render(&p, bend));
             let name = format!("{} > {}", SOURCE_NAMES[s], DEST_NAMES[d]);
             if change < 0.01 {
                 dead.push(name.clone());
@@ -467,7 +533,7 @@ fn routing() -> Vec<Outcome> {
         }
     }
     out.push(outcome(
-        "all 120 matrix routes work",
+        format!("all {} matrix routes work", SOURCES * DESTS),
         dead.is_empty() && same == 0.0,
         if dead.is_empty() {
             format!("weakest is {} at {:.0}%", weakest.1, 100.0 * weakest.0)
@@ -496,7 +562,7 @@ fn routing() -> Vec<Outcome> {
         .filter(|(_, edit)| {
             let mut p = plain;
             edit(&mut p);
-            difference(&reference, &render(&p)) < 0.01
+            difference(&references[1], &render(&p, 0.8)) < 0.01
         })
         .map(|(name, _)| *name)
         .collect();

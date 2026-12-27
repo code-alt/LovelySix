@@ -9,7 +9,7 @@ LovelySix is an independent project. It is not made, endorsed or supported by UD
 firmware, samples, wavetables, patches or artwork from the hardware. "Super 6" is mentioned only to say what
 inspired it and which files it can read.
 
-![The LovelySix app playing the preset Wide Open Sky](docs/panel.png)
+![The LovelySix panel with the preset Wide Open Sky](docs/panel.png)
 
 ## Install
 
@@ -137,7 +137,8 @@ display shows its exact value.
 - Drag a sequencer step up or down for its note, right-click to empty it. RECORD fills steps from the
   keyboard, and LAST ends the pattern at the selected step.
 - Every preset answers to pressure and slide, from an MPE controller or from aftertouch and CC 74.
-- In the modulation matrix every cell is an amount: drag up for positive, down for negative.
+- In the modulation matrix every cell is an amount: drag up for positive, down for negative. Its columns are
+  on three pages: SOUND, ENVELOPES and DEPTHS. A dot marks pages that are in use.
 
 **BINAURAL** is the heart of it. Off, there are twelve mono voices, spread between the ears by the
 WIDTH fader. On, there are six voices made of a left and a right half, each with its own oscillators, filter
@@ -154,9 +155,16 @@ heaviest kind of patch with all twelve held uses about half a core at 4X oversam
 **LFO 1** goes from one cycle in twenty seconds to 20 kHz. RANGE set to TRACK makes it follow the
 keyboard, for FM that stays in tune. DELAY holds its modulation back after a key press and then fades it in.
 
+**LFO 2** set to ON always runs at full depth. As on the hardware, aftertouch then acts as the bender: pressure
+bends the notes up by the BEND amount and drives everything the BEND R row of the matrix is set to.
+
+**LEGATO and UNISON** glide only between overlapping keys, and those do not restart the envelopes. SOLO glides
+and restarts with every key.
+
 | MIDI | Effect |
 | --- | --- |
 | Pitch bend, CC 1 | bender and modulation wheel |
+| CC 4, CC 11 | expression pedal, the PEDAL row of the matrix |
 | CC 64 | sustain pedal |
 | CC 69 | holds the delay (freeze) |
 | Channel or polyphonic aftertouch | TOUCH row of the matrix |
@@ -230,8 +238,9 @@ panel readings other owners have posted, and it was not checked against the hard
 - Envelope and glide times, the high-pass and the filter's key tracking are estimates.
 - The patch volume was not found in the files, so each patch is set to about the loudness of the factory
   presets.
-- Modulation from the bender, and to envelope or delay times, has no counterpart here and is left out. The
-  preset's description counts what was dropped. Pedal and CV routings go to the modulation wheel.
+- The modulation matrix carries over, the pedal and both halves of the bender included. The targets for
+  portamento, tuning and LFO 2 have not been found in the files. If a patch might use one of them, the preset's
+  description says so.
 - Sequences are separate files on the hardware and are not read.
 
 ## What differs from the hardware
@@ -244,7 +253,7 @@ side, so expect the same way of working and a similar character, not an identica
 - Some controls that share a knob on the hardware have their own: pulse width and its modulation, detune
   and its modulation.
 - Added: linear FM, LFO 1 ranges and extra shapes, gate length, drift amount, envelope delay and hold, a
-  10 x 12 matrix that is always visible, saving presets as JSON.
+  13 x 34 matrix that is always visible, saving presets as JSON.
 - The high-pass is two-pole. The hardware's slope is not published.
 - No audio input, and no dual-layer mode yet. `SynthLayer` holds a complete synthesizer, so a two-layer
   instrument would run two of them.

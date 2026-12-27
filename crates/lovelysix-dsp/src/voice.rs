@@ -6,8 +6,8 @@ use crate::env::{EnvSettings, Envelope};
 use crate::filter::{self, HighPass, HighPassFilter, Lanes};
 use crate::lfo::{self, Lfo2, Position};
 use crate::math::{exp2, exp2x4, lerp, tan, Rng};
-use crate::matrix::{Dest, Routing, Source, DESTS, SOURCES};
-use crate::osc::{Dds1, Dds1Shape, Dds2, LANES, SUPER_SPREAD};
+use crate::matrix::{Dest, Routing, Source, FAST, SOURCES};
+use crate::osc::{Dds1, Dds1Shape, Dds2, LANES, SUPER_FULL, SUPER_HALF, SUPER_SPREAD};
 use crate::oversample::MAX_FACTOR;
 use crate::params::{
     Ctl, Dds2Mode, Env1Mode, FilterEnv, Frame, LayerParams, Lfo1Audio, Lfo1Mode, Lfo1Range,
@@ -22,8 +22,74 @@ const DETUNE_RANGE: f32 = 0.075;
 const CROSS_MOD_RANGE: f32 = 4.0;
 /// Linear FM index at full fader.
 const LINEAR_FM_INDEX: f32 = 8.0;
-const GATE_RELEASE_SECONDS: f32 = 0.35;
+const GATE_RELEASE_SECONDS: f32 = 2.0;
 const MAX_CUTOFF_OCTAVE: f32 = 14.45;
+/// Octaves from one end of the LFO 2 rate fader to the other.
+const LFO2_RANGE: f32 = 9.0;
+/// Longest time the matrix can stretch a stage to, in seconds.
+const LONGEST: f32 = 20.0;
+
+/// Where the wheels, pedal and bender stand.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Controllers {
+    pub touch: f32,
+    pub wheel: f32,
+    pub pedal: f32,
+    /// `-1..=1`.
+    pub bender: f32,
+}
+
+/// Fader positions after modulation that hold for a whole block.
+#[derive(Clone, Copy, Debug)]
+struct Moved {
+    env1: EnvSettings,
+    env2: EnvSettings,
+    glide: f32,
+    lfo1_delay: f32,
+    lfo2_hz: f32,
+    lfo2_delay: f32,
+}
+
+/// Added to the smoothed controls because the matrix moves their faders.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Shift {
+    lfo1_pitch: f32,
+    vcf_env: f32,
+    vcf_lfo1: f32,
+    vcf_dds2: f32,
+    vca_lfo1: f32,
+    phase: f32,
+}
+
+impl Shift {
+    /// `t` of the way from here to `goal`.
+    #[inline(always)]
+    fn towards(&self, goal: &Self, t: f32) -> Self {
+        Self {
+            lfo1_pitch: lerp(self.lfo1_pitch, goal.lfo1_pitch, t),
+            vcf_env: lerp(self.vcf_env, goal.vcf_env, t),
+            vcf_lfo1: lerp(self.vcf_lfo1, goal.vcf_lfo1, t),
+            vcf_dds2: lerp(self.vcf_dds2, goal.vcf_dds2, t),
+            vca_lfo1: lerp(self.vca_lfo1, goal.vca_lfo1, t),
+            phase: lerp(self.phase, goal.phase, t),
+        }
+    }
+}
+
+/// Moves a time fader by a part of its travel. Time faders cover four decades from 1 ms on. Below
+/// that a wait is off.
+fn stretch(seconds: f32, by: f32) -> f32 {
+    if by == 0.0 {
+        return seconds;
+    }
+    const DECADES: f32 = 4.0 * std::f32::consts::LOG2_10;
+    let moved = seconds.max(0.001) * exp2(DECADES * by);
+    if moved <= 0.001 {
+        0.0
+    } else {
+        moved.min(LONGEST)
+    }
+}
 
 /// Block-wide values shared by every voice.
 pub struct Context<'a> {
@@ -126,6 +192,8 @@ pub struct Start {
     /// Semitone offset within a unison stack, and that stack's gain.
     pub offset: f32,
     pub gain: f32,
+    /// Whether to slide over from the pitch this voice had before.
+    pub glide: bool,
     pub expression: Expression,
     /// Shared by both voices of a pair so their random LFOs agree.
     pub seed: u32,
@@ -147,6 +215,12 @@ pub struct Voice {
     /// Seconds since the key press, for the fade-in of LFO 1.
     lfo1_age: f32,
     lfo2: Lfo2,
+    /// What the matrix does to this voice's faders, and the sources behind it.
+    moved: Moved,
+    shift: Shift,
+    values: [f32; SOURCES],
+    /// Averages of LFO 1, LFO 2 and DDS 2 over the last block.
+    average: [f32; 3],
     /// Latest modulator outputs, for destinations that update at the host rate.
     lfo1_out: f32,
     dds2_out: f32,
@@ -191,6 +265,17 @@ impl Voice {
             lfo1_seed: 0,
             lfo1_age: 0.0,
             lfo2: Lfo2::default(),
+            moved: Moved {
+                env1: EnvSettings::default(),
+                env2: EnvSettings::default(),
+                glide: 0.0,
+                lfo1_delay: 0.0,
+                lfo2_hz: 5.0,
+                lfo2_delay: 0.0,
+            },
+            shift: Shift::default(),
+            values: [0.0; SOURCES],
+            average: [0.0; 3],
             lfo1_out: 0.0,
             dds2_out: 0.0,
             pitch: 60.0,
@@ -221,15 +306,38 @@ impl Voice {
         self.pan
     }
 
+    /// The note number sounding now, somewhere on the way during a glide.
+    #[cfg(test)]
+    pub fn pitch(&self) -> f32 {
+        self.pitch
+    }
+
+    /// How far the matrix has moved the LR PHASE fader for this voice.
+    pub fn phase_shift(&self) -> f32 {
+        self.shift.phase
+    }
+
+    /// The matrix sources as this voice last had them. Only kept while slow routes are in use.
+    pub fn values(&self) -> &[f32; SOURCES] {
+        &self.values
+    }
+
     /// Latest LFO 1 and ENV 1 values, for the panel lights.
     pub fn lights(&self) -> (f32, f32) {
         (self.lfo1_out, self.env1.level())
     }
 
     /// Starts or restarts the voice. State is kept, so stealing a sounding voice does not click.
-    pub fn start(&mut self, s: &Start, cx_lfo1: Position, lfo2_phase: f32, p: &LayerParams) {
+    pub fn start(
+        &mut self,
+        s: &Start,
+        cx_lfo1: Position,
+        lfo2_phase: f32,
+        p: &LayerParams,
+        routing: &Routing,
+        controllers: &Controllers,
+    ) {
         let fresh = !self.active;
-        self.retune(s.note, p);
         self.stack_offset = s.offset;
         self.stack_gain = s.gain;
         self.velocity = s.velocity;
@@ -237,6 +345,17 @@ impl Voice {
         if fresh {
             self.expression = s.expression;
             self.pan = s.expression.pan;
+            self.average = [0.0; 3];
+        }
+        // Velocity and the like have to reach the envelope times before the envelopes start.
+        self.pitch_target = s.note;
+        let goal = self.follow_matrix(p, routing, controllers);
+        if fresh {
+            self.shift = goal;
+        }
+        self.retune(s.note);
+        if !s.glide {
+            self.pitch = s.note;
         }
         self.active = true;
         if fresh {
@@ -266,9 +385,9 @@ impl Voice {
     }
 
     /// Changes pitch without touching the envelopes.
-    pub fn retune(&mut self, note: f32, p: &LayerParams) {
+    pub fn retune(&mut self, note: f32) {
         self.pitch_target = note;
-        if p.voice.glide < 1.0e-3 {
+        if self.moved.glide < 1.0e-3 {
             self.pitch = note;
         }
     }
@@ -300,6 +419,83 @@ impl Voice {
         self.high_pass = HighPassFilter::default();
     }
 
+    /// Works out where the slow routes of the matrix put this voice's faders. Returns the goal for
+    /// those that move smoothly.
+    fn follow_matrix(
+        &mut self,
+        p: &LayerParams,
+        routing: &Routing,
+        controllers: &Controllers,
+    ) -> Shift {
+        self.moved = Moved {
+            env1: p.env1,
+            env2: p.env2,
+            glide: p.voice.glide,
+            lfo1_delay: p.lfo1.delay,
+            lfo2_hz: p.lfo2.hz,
+            lfo2_delay: p.lfo2.delay,
+        };
+        if !routing.is_slow() {
+            return Shift::default();
+        }
+        let e = &self.expression_target;
+        let touch = controllers.touch.max(e.pressure);
+        let bender = bender(p, controllers.bender, touch);
+        self.values = [
+            self.env1.level() * polarity(p),
+            self.env2.level(),
+            self.average[0],
+            self.average[1],
+            self.average[2],
+            self.velocity,
+            (self.pitch_target + self.stack_offset - 60.0) / 60.0,
+            touch,
+            controllers.wheel,
+            e.slide,
+            controllers.pedal,
+            bender.min(0.0),
+            bender.max(0.0),
+        ];
+        let by = |d: Dest| routing.sum(&self.values, d);
+        let wait = |seconds: f32, d: Dest| stretch(seconds, by(d));
+        let stage = |seconds: f32, d: Dest| stretch(seconds, by(d)).max(0.001);
+        let level = |x: f32, d: Dest| (x + by(d)).clamp(0.0, 1.0);
+        self.moved = Moved {
+            env1: EnvSettings {
+                delay: wait(p.env1.delay, Dest::Env1Delay),
+                attack: stage(p.env1.attack, Dest::Env1Attack),
+                decay: stage(p.env1.decay, Dest::Env1Decay),
+                sustain: level(p.env1.sustain, Dest::Env1Sustain),
+                release: stage(p.env1.release, Dest::Env1Release),
+                ..p.env1
+            },
+            env2: EnvSettings {
+                attack: stage(p.env2.attack, Dest::Env2Attack),
+                decay: stage(p.env2.decay, Dest::Env2Decay),
+                sustain: level(p.env2.sustain, Dest::Env2Sustain),
+                release: stage(p.env2.release, Dest::Env2Release),
+                ..p.env2
+            },
+            glide: wait(p.voice.glide, Dest::Glide),
+            lfo1_delay: wait(p.lfo1.delay, Dest::Lfo1Delay),
+            lfo2_hz: (p.lfo2.hz * exp2(LFO2_RANGE * by(Dest::Lfo2Rate))).clamp(0.05, 100.0),
+            lfo2_delay: wait(p.lfo2.delay, Dest::Lfo2Delay),
+        };
+
+        // The curves of these faders are those of `Smoother::aim`.
+        let moved = |x: f32, d: Dest, full: f32, power: i32| {
+            full * (level(x, d).powi(power) - x.powi(power))
+        };
+        Shift {
+            lfo1_pitch: moved(p.dds_mod.lfo1_pitch, Dest::PitchLfo1, 4.0, 3),
+            vcf_env: moved(p.vcf.env, Dest::VcfEnv, 8.0, 1),
+            vcf_lfo1: moved(p.vcf.lfo1, Dest::VcfLfo1, 5.0, 2),
+            vcf_dds2: moved(p.vcf.dds2, Dest::VcfDds2, 5.0, 2),
+            vca_lfo1: moved(p.vca.lfo1, Dest::VcaLfo1, 1.0, 1),
+            phase: moved(p.lfo1.phase, Dest::LfoPhase, 1.0, 1),
+        }
+    }
+
     fn configure(&mut self, p: &LayerParams) {
         let skew = 1.0 + 0.05 * self.tolerance.time * p.voice.drift;
         let with_skew = |mut s: EnvSettings, fall: f32| {
@@ -310,10 +506,10 @@ impl Voice {
         };
         // Up an octave, full key tracking halves the fall times.
         let fall = exp2(-p.env1_keytrack.value() * (self.pitch_target - 60.0) / 12.0);
-        let mut one = with_skew(p.env1, fall);
+        let mut one = with_skew(self.moved.env1, fall);
         one.looped = p.env1_mode == Env1Mode::Loop;
         self.env1.configure(one);
-        self.env2.configure(with_skew(p.env2, 1.0));
+        self.env2.configure(with_skew(self.moved.env2, 1.0));
         let release = if p.vca.env == VcaEnv::Gate {
             0.003
         } else {
@@ -345,6 +541,18 @@ impl Voice {
         let os_rate = cx.rate * os as f32;
         let n = cx.frames.len();
         let seconds = 1.0 / cx.rate;
+        let first = &cx.frames[0];
+        let controllers = Controllers {
+            touch: first[Ctl::Touch as usize],
+            wheel: first[Ctl::Wheel as usize],
+            pedal: first[Ctl::Pedal as usize],
+            bender: first[Ctl::Bender as usize],
+        };
+        let shift_goal = self.follow_matrix(p, cx.routing, &controllers);
+        let shift_from = self.shift;
+        let shifting = shift_goal != Shift::default() || shift_from != Shift::default();
+        let averaging = cx.routing.is_slow();
+        let mut average = [0.0f32; 3];
         self.configure(p);
         self.wander(n as f32 * seconds);
 
@@ -360,15 +568,13 @@ impl Voice {
         let velocity_cutoff = dyn_amount * (self.velocity - 0.8) * 2.0;
 
         // Switch positions.
-        let stacked = p.dds1.super_mode != SuperMode::Off;
         let shape = Dds1Shape {
             wave: p.dds1.wave,
-            stacked,
-        };
-        let super_depth = if p.dds1.super_mode == SuperMode::Half {
-            0.5
-        } else {
-            1.0
+            stack: match p.dds1.super_mode {
+                SuperMode::Off => None,
+                SuperMode::Half => Some(&SUPER_HALF),
+                SuperMode::Full => Some(&SUPER_FULL),
+            },
         };
         let lfo_range = p.dds2.octave.is_none();
         let sync = p.dds2.mode == Dds2Mode::Sync && !lfo_range;
@@ -388,11 +594,7 @@ impl Voice {
             FilterEnv::Both => (1.0, 1.0),
             FilterEnv::Env2 => (0.0, 1.0),
         };
-        let polarity = if p.env1_mode == Env1Mode::Inverted {
-            -1.0
-        } else {
-            1.0
-        };
+        let polarity = polarity(p);
         let audio1 = if p.lfo1.audio == Lfo1Audio::Dds1 {
             1.0
         } else {
@@ -408,10 +610,10 @@ impl Voice {
 
         let hz_to_inc = 1.0 / os_rate;
         let base_octave = (440.0f32 * hz_to_inc).log2();
-        let glide_step = if p.voice.glide < 1.0e-3 {
+        let glide_step = if self.moved.glide < 1.0e-3 {
             f32::MAX
         } else {
-            12.0 / (p.voice.glide * cx.rate)
+            12.0 / (self.moved.glide * cx.rate)
         };
         let max_g = tan(std::f32::consts::PI * (22_000.0f32 / os_rate).min(0.24));
         let track_ratio = lfo::lfo1_ratio(p.lfo1.rate);
@@ -431,6 +633,11 @@ impl Voice {
         let mut index = 0;
         for (frame, f) in cx.frames.iter().enumerate() {
             let ctl = |c: Ctl| f[c as usize];
+            let shift = if shifting {
+                shift_from.towards(&shift_goal, (frame + 1) as f32 / n as f32)
+            } else {
+                Shift::default()
+            };
 
             let goal = &self.expression_target;
             let e = &mut self.expression;
@@ -448,7 +655,9 @@ impl Voice {
             let env1 = self.env1.tick() * polarity;
             let env2 = self.env2.tick();
             let gate = self.gate_env.tick();
-            let lfo2 = self.lfo2.tick(p.lfo2.hz, p.lfo2.delay, seconds);
+            let lfo2 = self
+                .lfo2
+                .tick(self.moved.lfo2_hz, self.moved.lfo2_delay, seconds);
             let touch = ctl(Ctl::Touch).max(e.pressure);
             let wheel = ctl(Ctl::Wheel);
             let lfo2_depth = match p.lfo2.trigger {
@@ -457,10 +666,14 @@ impl Voice {
                 Lfo2Trigger::On => 1.0,
             };
             let vibrato = lfo2 * lfo2_depth;
+            let bent = ctl(Ctl::Bender);
+            let bender = bender(p, bent, touch);
+            // Aftertouch can add to the bender. The smoothed controls only know the bender itself.
+            let pushed = bender - bent;
 
             // Modulation matrix. LFO 1 and DDS 2 also feed pitch, cutoff and level inside the
             // oversampled loop below, so those three are left out of this sum for them.
-            let mut m = [0.0f32; DESTS];
+            let mut m = [0.0f32; FAST];
             let values: [f32; SOURCES] = [
                 env1,
                 env2,
@@ -472,10 +685,13 @@ impl Voice {
                 touch,
                 wheel,
                 e.slide,
+                ctl(Ctl::Pedal),
+                bender.min(0.0),
+                bender.max(0.0),
             ];
             for s in 0..SOURCES {
                 if live[s] {
-                    for d in 0..DESTS {
+                    for d in 0..FAST {
                         m[d] += values[s] * gains[s][d];
                     }
                 }
@@ -491,7 +707,7 @@ impl Voice {
             let octave = (note + e.tuning - 69.0) / 12.0 + base_octave;
             let env_pitch = env1 * ctl(Ctl::Env1Pitch);
             let vib_pitch = vibrato * ctl(Ctl::Lfo2Pitch);
-            let bend = ctl(Ctl::Bend) / 12.0;
+            let bend = (ctl(Ctl::Bend) + pushed * p.bend.range) / 12.0;
             let octave1 = octave
                 + p.dds1.octave as f32
                 + mod1 * env_pitch
@@ -504,7 +720,7 @@ impl Voice {
                     Some(o) => octave + o as f32 + ctl(Ctl::Tune) / 12.0,
                     None => lfo_octave(ctl(Ctl::Tune)) + hz_to_inc.log2(),
                 };
-            let lfo_pitch = ctl(Ctl::Lfo1Pitch);
+            let lfo_pitch = ctl(Ctl::Lfo1Pitch) + shift.lfo1_pitch;
             let lfo_to1 = mod1 * lfo_pitch + lfo1_row[Dest::Pitch1 as usize];
             let lfo_to2 = mod2 * lfo_pitch + lfo1_row[Dest::Pitch2 as usize];
             let dds2_to1 = dds2_row[Dest::Pitch1 as usize];
@@ -512,11 +728,11 @@ impl Voice {
 
             // Super Wave spread.
             let mut ratios = [1.0f32; LANES];
-            if stacked {
+            if shape.stack.is_some() {
                 let moving = spread_lfo * self.lfo1_out + spread_env * env1;
                 let detune = (ctl(Ctl::Detune) + ctl(Ctl::SuperMod) * moving + m(Dest::Detune))
                     .clamp(0.0, 1.5);
-                let depth = detune * detune * DETUNE_RANGE * super_depth * mirror;
+                let depth = detune * detune * DETUNE_RANGE * mirror;
                 for i in 0..LANES {
                     ratios[i] = 1.0 + SUPER_SPREAD[i] * depth;
                 }
@@ -543,12 +759,15 @@ impl Voice {
                 + p.vcf.keytrack.value() * (note - 60.0) / 12.0
                 + cutoff_offset
                 + velocity_cutoff
-                + ctl(Ctl::VcfEnv) * (filter_env1 * env1 + filter_env2 * env2)
+                + (ctl(Ctl::VcfEnv) + shift.vcf_env) * (filter_env1 * env1 + filter_env2 * env2)
                 + ctl(Ctl::Lfo2Vcf) * vibrato
                 + ctl(Ctl::BendVcf)
+                + pushed * 4.0 * p.bend.vcf * p.bend.vcf
                 + m(Dest::Cutoff);
-            let lfo_to_cutoff = ctl(Ctl::VcfLfo1) + lfo1_row[Dest::Cutoff as usize];
-            let dds2_to_cutoff = ctl(Ctl::VcfDds2) + dds2_row[Dest::Cutoff as usize];
+            let lfo_to_cutoff =
+                ctl(Ctl::VcfLfo1) + shift.vcf_lfo1 + lfo1_row[Dest::Cutoff as usize];
+            let dds2_to_cutoff =
+                ctl(Ctl::VcfDds2) + shift.vcf_dds2 + dds2_row[Dest::Cutoff as usize];
             let to_g = std::f32::consts::PI * hz_to_inc;
             let still = (
                 exp2(octave1.min(-1.0)),
@@ -594,7 +813,7 @@ impl Voice {
                 * tremolo2
                 * (1.0 + m(Dest::Level)).max(0.0);
             let amp_step = (amp_end - self.amp) / os as f32;
-            let tremolo = ctl(Ctl::VcaLfo1);
+            let tremolo = ctl(Ctl::VcaLfo1) + shift.vca_lfo1;
             let lfo_to_level = lfo1_row[Dest::Level as usize];
             let dds2_to_level = dds2_row[Dest::Level as usize];
 
@@ -611,9 +830,10 @@ impl Voice {
             };
             let step = lfo::to_step(cycles);
             self.lfo1_age += seconds;
-            let fade = lfo::fade_in(self.lfo1_age, p.lfo1.delay);
+            let fade = lfo::fade_in(self.lfo1_age, self.moved.lfo1_delay);
             let offset = if cx.binaural && self.side == 1 {
-                (ctl(Ctl::LfoPhase).clamp(0.0, 1.0) as f64 * 4_294_967_296.0) as u64
+                let phase = (ctl(Ctl::LfoPhase) + shift.phase).clamp(0.0, 1.0);
+                (phase as f64 * 4_294_967_296.0) as u64
             } else {
                 0
             };
@@ -703,7 +923,14 @@ impl Voice {
                 index += 1;
             }
             self.amp = amp_end;
+            if averaging {
+                average[0] += self.lfo1_out;
+                average[1] += lfo2;
+                average[2] += self.dds2_out;
+            }
         }
+        self.shift = shift_goal;
+        self.average = average.map(|sum| sum / n as f32);
 
         self.high_pass.settle();
         let done = if p.vca.env == VcaEnv::Env2 {
@@ -714,6 +941,25 @@ impl Voice {
         if done {
             self.silence();
         }
+    }
+}
+
+/// Inverted, ENV 1 swings downwards.
+fn polarity(p: &LayerParams) -> f32 {
+    if p.env1_mode == Env1Mode::Inverted {
+        -1.0
+    } else {
+        1.0
+    }
+}
+
+/// The bender's position. With LFO 2 always on, aftertouch pushes it to the right.
+#[inline(always)]
+fn bender(p: &LayerParams, bender: f32, touch: f32) -> f32 {
+    if p.lfo2.trigger == Lfo2Trigger::On {
+        (bender + touch).min(1.0)
+    } else {
+        bender
     }
 }
 

@@ -7,7 +7,7 @@
   "notes": "Horns across a valley: a soft start, a slow opening, and the hills answering.",
   "params": {
     "chorus": "I",
-    "dds1_detune": 0.18,
+    "dds1_detune": 0.127,
     "dds1_super": "HALF",
     "dds1_wave": "SAW",
     "dds2_range": "8'",
@@ -29,9 +29,8 @@
     "lfo1_rate": 0.3,
     "lfo1_wave": "SINE",
     "lfo2_delay": 0.8,
-    "lfo2_pitch": 0.15,
+    "lfo2_pitch": 0,
     "lfo2_rate": 5,
-    "lfo2_trigger": "ON",
     "mix": 0.45,
     "vca_level": 0.7,
     "vcf_cutoff": 420,
@@ -40,6 +39,8 @@
     "vcf_res": 0.12
   },
   "matrix": [
+    { "from": "LFO 2", "to": "DDS 1", "amount": 0.0945 },
+    { "from": "LFO 2", "to": "DDS 2", "amount": 0.0945 },
     { "from": "VEL", "to": "FREQ", "amount": 0.35 },
     { "from": "LFO 1", "to": "PAN", "amount": 0.15 },
     { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },

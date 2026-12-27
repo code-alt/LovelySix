@@ -7,7 +7,7 @@
   "notes": "Climbs three octaves in swung sixteenths while a slow filter sweep trails from one ear to the other. Hold a chord.",
   "params": {
     "chorus": "I",
-    "dds1_detune": 0.35,
+    "dds1_detune": 0.247,
     "dds1_super": "HALF",
     "dds1_wave": "SAW",
     "dds2_range": "4'",

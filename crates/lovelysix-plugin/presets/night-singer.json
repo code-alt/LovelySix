@@ -7,7 +7,7 @@
   "notes": "A voice more than an instrument. Notes slide into each other, and touch opens the vowel.",
   "params": {
     "chorus": "I",
-    "dds1_detune": 0.15,
+    "dds1_detune": 0.106,
     "dds1_morph": 3,
     "dds1_super": "HALF",
     "dds1_wave": "WAVE",
@@ -28,9 +28,8 @@
     "env2_sustain": 0.85,
     "glide": 0.09,
     "lfo2_delay": 0.6,
-    "lfo2_pitch": 0.2,
+    "lfo2_pitch": 0,
     "lfo2_rate": 5.3,
-    "lfo2_trigger": "ON",
     "mix": 0.3,
     "vca_level": 1,
     "vcf_cutoff": 2200,
@@ -40,6 +39,8 @@
     "voice_mode": "LEGATO"
   },
   "matrix": [
+    { "from": "LFO 2", "to": "DDS 1", "amount": 0.126 },
+    { "from": "LFO 2", "to": "DDS 2", "amount": 0.126 },
     { "from": "ENV 1", "to": "WAVE", "amount": 0.08 },
     { "from": "TOUCH", "to": "WAVE", "amount": 0.12 },
     { "from": "TOUCH", "to": "FREQ", "amount": 0.35 },

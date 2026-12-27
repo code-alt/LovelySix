@@ -7,7 +7,7 @@
   "notes": "Four long pairs of notes that melt into each other. Hold one key and wait.",
   "params": {
     "chorus": "II",
-    "dds1_detune": 0.4,
+    "dds1_detune": 0.283,
     "dds1_morph": 4.5,
     "dds1_super": "HALF",
     "dds1_wave": "WAVE",

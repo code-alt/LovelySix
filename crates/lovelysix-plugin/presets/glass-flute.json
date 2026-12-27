@@ -25,9 +25,8 @@
     "lfo1_rate": 0.33,
     "lfo1_wave": "SINE",
     "lfo2_delay": 0.5,
-    "lfo2_pitch": 0.18,
+    "lfo2_pitch": 0,
     "lfo2_rate": 5.1,
-    "lfo2_trigger": "ON",
     "mix": 0.05,
     "vca_level": 1,
     "vcf_cutoff": 2600,
@@ -37,6 +36,8 @@
     "voice_mode": "LEGATO"
   },
   "matrix": [
+    { "from": "LFO 2", "to": "DDS 1", "amount": 0.1134 },
+    { "from": "LFO 2", "to": "DDS 2", "amount": 0.1134 },
     { "from": "ENV 1", "to": "MIX", "amount": 0.14 },
     { "from": "LFO 1", "to": "PAN", "amount": 0.2 },
     { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },

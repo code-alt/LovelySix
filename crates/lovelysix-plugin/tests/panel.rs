@@ -314,24 +314,33 @@ fn places(rig: &Rig, name: &str) -> Vec<Rect> {
 fn every_parameter_has_its_own_control_that_works() {
     let mut rig = Rig::new(PluginApi::Clap, 1.0);
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH as f32, HEIGHT as f32));
-    let mut taken: Vec<(String, Rect)> = Vec::new();
+    let mut taken: Vec<(String, Rect, bool)> = Vec::new();
     let map = rig.params.param_map();
     assert!(map.len() > 170, "only {} parameters", map.len());
     for (id, ptr, _) in map {
         // SAFETY: `rig.params` owns the parameter and is alive.
         let name = unsafe { ptr.name() }.to_string();
-        let rects = places(&rig, &name);
+        let mut rects = places(&rig, &name);
+        for page in 0..3 {
+            // The matrix shows its columns in parts.
+            if rects.is_empty() && id.starts_with("mx_") {
+                rig.panel.page = page;
+                rig.frame(vec![]);
+                taken.retain(|(_, _, in_matrix)| !in_matrix);
+                rects = places(&rig, &name);
+            }
+        }
         assert!(!rects.is_empty(), "{id} ({name}) is not on the panel");
         for r in &rects {
             assert!(screen.contains_rect(*r), "{name} leaves the panel");
-            for (other, o) in &taken {
+            for (other, o, _) in &taken {
                 let shared = r.intersect(*o);
                 assert!(
                     shared.width() <= 0.01 || shared.height() <= 0.01,
                     "{name} overlaps {other}"
                 );
             }
-            taken.push((name.clone(), *r));
+            taken.push((name.clone(), *r, id.starts_with("mx_")));
         }
 
         // SAFETY: as above.
@@ -389,6 +398,9 @@ fn keyboard_wheels_and_computer_keys_send_midi() {
     let wheel = rig.rect(Id::new(("wheel", 1usize))).unwrap().center();
     rig.drag(wheel, wheel - vec2(0.0, 200.0));
     assert_eq!(sent(&rig).last(), Some(&[0xB0, 1, 127]));
+    let pedal = rig.rect(Id::new(("wheel", 2usize))).unwrap().center();
+    rig.drag(pedal, pedal - vec2(0.0, 200.0));
+    assert_eq!(sent(&rig).last(), Some(&[0xB0, 11, 127]));
 
     let key = |key, pressed| Event::Key {
         key,
@@ -442,6 +454,31 @@ fn the_corner_resizes_a_plugin_window() {
     assert!(rig.rect(Id::new("corner")).is_none());
     rig.drag(corner, corner + vec2(50.0, 50.0));
     assert!(rig.panel.sizing.wanted.is_none());
+}
+
+#[test]
+fn every_matrix_cell_has_its_place() {
+    let mut rig = Rig::new(PluginApi::Clap, 2.0);
+    let params = rig.params.clone();
+    let cells = &params.matrix.cells;
+    // The tabs are at the right end of the plate.
+    for (page, tab) in [(1, 382.0), (2, 466.0), (0, 298.0)] {
+        rig.click(pos2(tab + 40.0, 498.0));
+        rig.frame(vec![]);
+        assert_eq!(rig.panel.page, page);
+        let columns = [0..12, 12..22, 22..34][page].clone();
+        for row in cells {
+            for (d, cell) in row.iter().enumerate() {
+                let seen = !places(&rig, cell.name()).is_empty();
+                assert_eq!(seen, columns.contains(&d), "{} on page {page}", cell.name());
+            }
+        }
+        let cell = &cells[12][columns.start];
+        let at = places(&rig, cell.name())[0].center();
+        rig.drag(at, at - vec2(0.0, 40.0));
+        assert!(rig.changes().last().is_some_and(|c| c.1 > 0.5));
+        rig.save(&format!("matrix_{page}"));
+    }
 }
 
 #[test]

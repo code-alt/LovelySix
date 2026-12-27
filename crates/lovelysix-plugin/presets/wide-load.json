@@ -6,7 +6,7 @@
   "author": "LovelySix",
   "notes": "Slow beating saws, different in each ear, over a steady low end.",
   "params": {
-    "dds1_detune": 0.35,
+    "dds1_detune": 0.247,
     "dds1_range": -1,
     "dds1_super": "HALF",
     "dds1_wave": "SAW",
@@ -37,7 +37,7 @@
   },
   "matrix": [
     { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
-    { "from": "LFO 1", "to": "DETUNE", "amount": 0.1 },
+    { "from": "LFO 1", "to": "DETUNE", "amount": 0.071 },
     { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
     { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }
   ]

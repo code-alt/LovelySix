@@ -7,7 +7,7 @@
   "notes": "The wave turns one way in the left ear and the other way in the right, around a steady low triangle.",
   "params": {
     "chorus": "I+II",
-    "dds1_detune": 0.3,
+    "dds1_detune": 0.212,
     "dds1_morph": 4,
     "dds1_super": "HALF",
     "dds1_wave": "WAVE",
@@ -39,7 +39,7 @@
   "matrix": [
     { "from": "LFO 1", "to": "WAVE", "amount": 0.2 },
     { "from": "LFO 1", "to": "FREQ", "amount": 0.3 },
-    { "from": "ENV 1", "to": "DETUNE", "amount": 0.15 },
+    { "from": "ENV 1", "to": "DETUNE", "amount": 0.106 },
     { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
     { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },
     { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }

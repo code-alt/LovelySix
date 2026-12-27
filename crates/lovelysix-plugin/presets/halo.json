@@ -7,7 +7,7 @@
   "notes": "Glass and air, high up. A slow tremolo fades in after a few seconds and trades sides.",
   "params": {
     "chorus": "I+II",
-    "dds1_detune": 0.3,
+    "dds1_detune": 0.212,
     "dds1_morph": 2,
     "dds1_super": "HALF",
     "dds1_wave": "WAVE",

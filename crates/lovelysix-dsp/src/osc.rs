@@ -15,7 +15,11 @@ pub const SUPER_COUNT: usize = 7;
 /// Relative detune of each sister, spread unevenly so beats never line up. The right channel of a
 /// binaural pair uses the same list negated, which mirrors the stack around the centre pitch.
 pub const SUPER_SPREAD: [f32; LANES] = [0.0, 1.0, -0.923, 0.617, -0.571, 0.241, -0.197, 0.0];
-const SUPER_GAIN: [f32; LANES] = [0.55, 0.30, 0.30, 0.30, 0.30, 0.30, 0.30, 0.0];
+/// Levels with SUPER fully on: all seven alike.
+pub const SUPER_FULL: [f32; LANES] = [0.347, 0.347, 0.347, 0.347, 0.347, 0.347, 0.347, 0.0];
+/// Levels with SUPER at half: the further out a sister is, the quieter, from a half of the centre
+/// to a quarter. As loud altogether as the full stack.
+pub const SUPER_HALF: [f32; LANES] = [0.664, 0.166, 0.166, 0.249, 0.249, 0.332, 0.332, 0.0];
 
 const PHASE_TO_F32: f32 = 1.0 / 16_777_216.0;
 const MAX_INC: f32 = 0.42;
@@ -91,8 +95,8 @@ pub struct Dds1Out {
 #[derive(Clone, Copy, Debug)]
 pub struct Dds1Shape {
     pub wave: Dds1Wave,
-    /// Whether the six sisters sound.
-    pub stacked: bool,
+    /// Levels of the stack, or nothing to hear the centre oscillator alone.
+    pub stack: Option<&'static [f32; LANES]>,
 }
 
 impl Dds1 {
@@ -136,7 +140,7 @@ impl Dds1 {
         let out = if shape.wave == Dds1Wave::Noise {
             self.phase[0] = before.wrapping_add(centre_inc);
             self.rng.bipolar() * 1.5
-        } else if shape.stacked {
+        } else if let Some(gains) = shape.stack {
             let mut dt = [0.0f32; LANES];
             for i in 0..LANES {
                 dt[i] = inc * ratios[i];
@@ -146,7 +150,7 @@ impl Dds1 {
             render_lanes(shape.wave, &self.phase, &dt, morph, waves, &mut lanes);
             let mut sum = 0.0;
             for i in 0..LANES {
-                sum += lanes[i] * SUPER_GAIN[i];
+                sum += lanes[i] * gains[i];
             }
             sum
         } else {
@@ -504,7 +508,7 @@ mod tests {
         osc.reset_phase();
         let shape = Dds1Shape {
             wave: Dds1Wave::Saw,
-            stacked: false,
+            stack: None,
         };
         let wraps = (0..192_000)
             .filter(|_| {
@@ -538,7 +542,7 @@ mod tests {
             for _ in 0..2000 {
                 let shape = Dds1Shape {
                     wave: a,
-                    stacked: false,
+                    stack: None,
                 };
                 first.push(one.tick(shape, inc, &ONE, 0.0, &waves).out);
                 second.push(two.tick(b, inc, 0.5, None, &bank));

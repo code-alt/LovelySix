@@ -7,7 +7,7 @@
   "notes": "A hollow pad in which small things keep shifting, at different moments in each ear.",
   "params": {
     "chorus": "II",
-    "dds1_detune": 0.26,
+    "dds1_detune": 0.184,
     "dds1_morph": 11,
     "dds1_super": "HALF",
     "dds1_wave": "WAVE",

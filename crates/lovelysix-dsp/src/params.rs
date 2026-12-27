@@ -36,7 +36,7 @@ pub enum UnisonShape {
 pub enum SuperMode {
     #[default]
     Off,
-    /// Half the detune range, with every phase restarted by the key press.
+    /// The outer sisters are quieter, and the key press restarts every phase.
     Half,
     Full,
 }
@@ -179,6 +179,7 @@ pub enum Lfo2Trigger {
     Wheel,
     /// Depth follows the wheel or aftertouch, whichever is higher.
     WheelTouch,
+    /// Always at full depth. That frees aftertouch, which then pushes the bender to the right.
     On,
 }
 
@@ -464,6 +465,10 @@ pub enum Ctl {
     /// Pitch bend's effect on the cutoff, in octaves.
     BendVcf,
     Touch,
+    /// Expression pedal.
+    Pedal,
+    /// Where the bender itself stands, `-1..=1`.
+    Bender,
     Count,
 }
 

@@ -136,13 +136,19 @@ impl Lfo2 {
         }
         self.age += seconds;
         let fade = fade_in(self.age, delay);
-        let q = if self.phase >= 0.75 {
-            self.phase - 0.75
-        } else {
-            self.phase + 0.25
-        };
-        (1.0 - 4.0 * (q - 0.5).abs()) * fade
+        triangle(self.phase) * fade
     }
+}
+
+/// A triangle that starts at zero and rises. `phase` is below 1.
+#[inline(always)]
+pub fn triangle(phase: f32) -> f32 {
+    let q = if phase >= 0.75 {
+        phase - 0.75
+    } else {
+        phase + 0.25
+    };
+    1.0 - 4.0 * (q - 0.5).abs()
 }
 
 #[cfg(test)]

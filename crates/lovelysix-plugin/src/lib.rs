@@ -112,6 +112,8 @@ impl LovelySix {
                 self.freeze = value >= 0.5;
                 self.follow_params();
             }
+            // Foot controller and expression.
+            4 | 11 => self.layer.expression_pedal(value),
             74 => self.layer.slide(channel, value),
             6 | 98..=101 => self
                 .zones

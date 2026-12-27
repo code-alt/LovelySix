@@ -7,7 +7,7 @@
   "notes": "A bed of fifths glowing under light drive. Two-note chords are enough.",
   "params": {
     "chorus": "I",
-    "dds1_detune": 0.3,
+    "dds1_detune": 0.212,
     "dds1_morph": 9,
     "dds1_super": "HALF",
     "dds1_wave": "WAVE",

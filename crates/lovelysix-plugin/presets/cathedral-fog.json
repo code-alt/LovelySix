@@ -7,7 +7,7 @@
   "notes": "Two vowels far away in a long echo. Keep the chords wide and slow.",
   "params": {
     "chorus": "I+II",
-    "dds1_detune": 0.6,
+    "dds1_detune": 0.424,
     "dds1_morph": 3.4,
     "dds1_super": "HALF",
     "dds1_wave": "WAVE",
@@ -29,9 +29,8 @@
     "lfo1_rate": 0.1,
     "lfo1_wave": "TRI",
     "lfo2_delay": 1.2,
-    "lfo2_pitch": 0.16,
+    "lfo2_pitch": 0,
     "lfo2_rate": 4.4,
-    "lfo2_trigger": "ON",
     "mix": 0.4,
     "vca_level": 1,
     "vcf_cutoff": 950,
@@ -40,6 +39,8 @@
     "vcf_res": 0.2
   },
   "matrix": [
+    { "from": "LFO 2", "to": "DDS 1", "amount": 0.1008 },
+    { "from": "LFO 2", "to": "DDS 2", "amount": 0.1008 },
     { "from": "LFO 1", "to": "WAVE", "amount": 0.07 },
     { "from": "WHEEL", "to": "FREQ", "amount": 0.4 },
     { "from": "TOUCH", "to": "FREQ", "amount": 0.3 },

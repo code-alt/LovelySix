@@ -7,7 +7,7 @@
   "notes": "Vowel-like resonance over a half-width Super Wave, with vibrato that arrives late.",
   "params": {
     "chorus": "II",
-    "dds1_detune": 0.75,
+    "dds1_detune": 0.53,
     "dds1_super": "HALF",
     "dds1_wave": "TRI",
     "dds2_range": "8'",
@@ -26,9 +26,8 @@
     "hpf_cutoff": 170,
     "hpf_mode": "MANUAL",
     "lfo2_delay": 0.7,
-    "lfo2_pitch": 0.24,
+    "lfo2_pitch": 0,
     "lfo2_rate": 5.2,
-    "lfo2_trigger": "ON",
     "mix": 0.4,
     "vca_level": 0.95,
     "vcf_cutoff": 900,
@@ -37,6 +36,8 @@
     "vcf_res": 0.5
   },
   "matrix": [
+    { "from": "LFO 2", "to": "DDS 1", "amount": 0.1512 },
+    { "from": "LFO 2", "to": "DDS 2", "amount": 0.1512 },
     { "from": "TOUCH", "to": "FREQ", "amount": 0.35 },
     { "from": "LFO 2", "to": "PAN", "amount": 0.1 },
     { "from": "SLIDE", "to": "FREQ", "amount": 0.3 }

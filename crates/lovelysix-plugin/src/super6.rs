@@ -2,8 +2,8 @@
 //!
 //! The format is not published. What is read here was worked out by comparing files with panel
 //! readings that owners have posted, so expect a close relative of the original sound rather than
-//! a copy: the filter, the effects and the reach of some controls differ, and a few pedal and
-//! bender routings have no counterpart. No patch data is part of this program.
+//! a copy: the filter, the effects and the reach of some controls differ. No patch data is part of
+//! this program.
 //!
 //! A file holds six nearly identical copies of the patch, one per voice pair, which differ only in
 //! calibration. The first one is used. After them come the effects and copies of the waves in use.
@@ -67,6 +67,15 @@ impl File<'_> {
 
     fn on(&self, at: usize) -> bool {
         self.switch(at) == 1
+    }
+
+    fn tempo(&self) -> f64 {
+        let tempo = self.word(TEMPO) / 64.0;
+        if tempo < 1.0 {
+            120.0
+        } else {
+            tempo
+        }
     }
 
     fn wave(&self, at: usize) -> Vec<i16> {
@@ -165,6 +174,14 @@ fn division(beats: f64) -> f64 {
     (best as f64 + 0.5) / DIVISIONS.len() as f64
 }
 
+/// The TIME fader of the delay: curved, or note lengths at a tempo.
+fn delay_fader(seconds: f64, tempo: Option<f64>) -> f64 {
+    match tempo {
+        Some(tempo) => 1.0 - division(seconds * tempo / 60.0),
+        None => root((seconds - 0.001) / 0.999, 2),
+    }
+}
+
 /// Which oscillators a pair of switches or depths points at.
 fn targets(one: bool, two: bool) -> Option<(&'static str, &'static [&'static str])> {
     match (one, two) {
@@ -227,13 +244,13 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
     let octave = (f.switch(0x86C) as i64 - 3 + shift).clamp(-3, 2);
     s.whole("dds1_range", octave);
     s.pick("dds1_super", f.switch(0x861), &["OFF", "HALF", "FULL"]);
-    let spread = f.part(0x0C0);
+    let spread = f.part(0x8CC);
     s.fader("dds1_detune", spread);
 
     // DDS 2. Its lowest range makes it an LFO, or a sub oscillator of DDS 1.
     let waves = ["SINE", "SAW", "SQUARE", "TRI", "NOISE", "PULSE"];
     s.pick("dds2_wave", f.switch(0x866), &waves);
-    s.number("dds2_width", 0.5 + 0.46 * spread.clamp(0.0, 1.0));
+    s.number("dds2_width", (0.5 + 0.5 * spread.max(0.0)).min(0.98));
     s.pick("dds2_mode", f.switch(0x867), &["NORM", "X-FADE", "SYNC"]);
     let tune = (f.word(PATCH + 0x8B4) - 16_384.0) / 16_384.0;
     if f.switch(0x86D) == 0 {
@@ -315,7 +332,7 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
     }
     let slow = |x: f64| if x < 0.02 { 0.0 } else { seconds(x).min(5.0) };
     s.number("lfo1_delay", slow(f.part(0x0BC)));
-    s.fader("lfo1_phase", f.part(0x8CC));
+    s.fader("lfo1_phase", f.part(0x0C0));
 
     // LFO 2 and the bender. Both can point at one oscillator only.
     let first = !f.on(0x89C);
@@ -384,6 +401,7 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
         s.fader(&format!("{name}_sustain"), f.part(sustain));
         s.number(&format!("{name}_release"), seconds(f.part(r)));
     }
+    s.number("env1_delay", slow(f.part(0x0B6)));
     s.pick("env1_mode", f.switch(0x881), &["NORM", "INV", "LOOP"]);
     s.pick("env1_key", f.switch(0x882), &["OFF", "HALF", "FULL"]);
 
@@ -391,7 +409,9 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
     let modes = ["POLY 1", "SOLO", "LEGATO", "UNISON", "POLY 2"];
     s.pick("voice_mode", f.switch(0x898), &modes);
     s.pick("unison", f.0[UNISON], &["3", "6", "OCT", "5TH", "MAJ"]);
-    s.toggle("binaural", f.0[BINAURAL] == 1);
+    // The modes that play one note at a time are always binaural there.
+    let single = (1..=3).contains(&f.switch(0x898));
+    s.toggle("binaural", f.0[BINAURAL] == 1 || single);
     let glide = f.part(0x8BA);
     s.number(
         "glide",
@@ -404,8 +424,7 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
 
     // Arpeggiator. Sequences are separate files on the hardware, so one that would play a sequence
     // plays the keys instead.
-    let tempo = f.word(TEMPO) / 64.0;
-    let tempo = if tempo < 1.0 { 120.0 } else { tempo };
+    let tempo = f.tempo();
     s.number(
         "seq_tempo",
         (tempo.clamp(30.0, 300.0) * 10.0).round() / 10.0,
@@ -421,14 +440,7 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
     s.pick("chorus", f.0[CHORUS], &["OFF", "I", "II", "I+II"]);
     s.fader("delay_level", f.word(DELAY) / 32_767.0);
     let time = f.word(DELAY + 2).max(33.0) / 32_767.0;
-    s.fader(
-        "delay_time",
-        if sync {
-            1.0 - division(time * tempo / 60.0)
-        } else {
-            root((time - 0.001) / 0.999, 2)
-        },
-    );
+    s.fader("delay_time", delay_fader(time, sync.then_some(tempo)));
     s.fader("delay_feedback", (f.word(DELAY + 4) / 32_767.0).min(0.96));
 
     let lost = matrix(&f, &mut s);
@@ -465,50 +477,88 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
 
 /// Carries over the modulation matrix. Returns how many routings had to be left out.
 fn matrix(f: &File, s: &mut Sheet) -> usize {
-    /// Pedal and aftertouch become the wheel and pressure. The bender has no place in this matrix.
-    const SOURCES: [Option<&str>; 8] = [
-        Some("DDS 2"),
-        Some("LFO 2"),
-        Some("ENV 1"),
-        Some("VEL"),
-        Some("TOUCH"),
-        Some("WHEEL"),
-        None,
-        None,
+    const SOURCES: [&str; 8] = [
+        "DDS 2", "LFO 2", "ENV 1", "VEL", "TOUCH", "PEDAL", "BEND L", "BEND R",
     ];
-    const ROWS: [usize; 27] = [
-        0x900, 0x910, 0x920, 0x930, 0x940, 0x950, 0x960, 0x970, 0x980, 0x9D0, 0x9F0, 0xA80, 0xA90,
-        0xAA0, 0xB00, 0xB10, 0xB20, 0xB30, 0xB40, 0xB50, 0xB60, 0xB70, 0xB80, 0xB90, 0xBA0, 0xBB0,
-        0xBC0,
-    ];
+    /// What an amount adds up with: the setting itself, or octaves behind a curved fader.
+    enum Law {
+        /// As far as the fader travels.
+        Travel,
+        /// Octaves the fader starts from, those at its end, and its curve.
+        Octaves(f64, f64, i32),
+    }
+    use Law::*;
     let pulse = s.params.get("dds2_wave") == Some(&Value::from("PULSE"));
+    let sync = f.on(0x888);
+    let echo = f.word(DELAY + 2).max(33.0) / 32_767.0;
+    let time_fader = |seconds| delay_fader(seconds, sync.then(|| f.tempo()));
     let mut lost = 0;
-    for row in ROWS {
+    for row in (0x900..0xC00).step_by(16) {
+        // Some targets have two rows, one for their button and one for their fader. Only one of the
+        // two is in use.
+        let to: Option<(&str, Law)> = match row {
+            0x910 | 0x9F0 => Some(("X-MOD", Octaves(f.octaves(0x0D4), 4.0, 2))),
+            0x920 | 0xB10 => Some(("E1 D", Travel)),
+            0x930 | 0xB70 => Some(("E2 R", Travel)),
+            0x940 | 0xB90 => Some(("RES", Travel)),
+            0x960 | 0xAB0 => Some(("D FEED", Travel)),
+            0x970 | 0x9A0 => Some(("PHASE", Travel)),
+            0x990 => Some(("L1 DLY", Travel)),
+            0x9B0 => Some(("DDS L1", Octaves(f.octaves(0x088), 4.0, 3))),
+            0x9D0 => Some(("DETUNE", Travel)),
+            0xA80 => Some(("MIX", Travel)),
+            0xA90 => Some(("D LEVEL", Travel)),
+            0xB00 => Some(("E1 A", Travel)),
+            0xB20 => Some(("E1 S", Travel)),
+            0xB30 => Some(("E1 R", Travel)),
+            0xB40 => Some(("E2 A", Travel)),
+            0xB50 => Some(("E2 D", Travel)),
+            0xB60 => Some(("E2 S", Travel)),
+            0xBA0 => Some(("VCF ENV", Octaves(f.octaves(0x8B8), 8.0, 1))),
+            0xBB0 => Some(("VCF L1", Octaves(f.octaves(0x098), 5.0, 2))),
+            0xBC0 => Some(("VCF D2", Octaves(f.octaves(0x0DC), 5.0, 2))),
+            0xBD0 => Some(("LEVEL", Travel)),
+            0xBE0 => Some(("VCA L1", Octaves(f.octaves(0x0A8), 12_370.0 / OCTAVE, 1))),
+            0xBF0 => Some(("E1 DLY", Travel)),
+            _ => None,
+        };
         for (column, from) in SOURCES.into_iter().enumerate() {
             let amount = f.part(row + 2 * column);
             if amount.abs() < 0.01 {
                 continue;
             }
             let signed = |x: f64, power: i32| root(x.abs(), power) * x.signum();
-            let to: Option<(&str, f64)> = match row {
-                // Ten octaves of rate there, six here.
-                0x900 => Some(("RATE", amount * 1.66)),
-                0x910 => Some(("X-MOD", amount)),
-                0x940 | 0xB90 => Some(("RES", amount)),
-                0x9D0 => Some(("DETUNE", amount)),
-                0xA80 => Some(("DDS 2", signed(amount * 10.0 / 48.0, 3))),
-                0xA90 => Some(("MIX", amount)),
-                0xB80 => Some(("FREQ", signed(amount * 11.2 / 8.0, 2))),
-                _ => None,
-            };
-            match (from, to) {
-                (Some(from), Some((to, amount))) => {
-                    s.route(from, to, amount);
-                    if row == 0x9D0 && pulse {
-                        s.route(from, "PW", amount);
-                    }
+            // The left half of the bender counts downwards.
+            let end = if from == "BEND L" { -1.0 } else { 1.0 };
+            let octaves = 16.0 * amount;
+            let (to, amount) = match (row, &to) {
+                // Sources reach this one with different strength.
+                (0x900 | 0x980, _) => {
+                    let reach = match from {
+                        "TOUCH" => 0.25,
+                        "PEDAL" => 0.5,
+                        _ => 1.0,
+                    };
+                    ("RATE", octaves * reach / 6.0)
                 }
-                _ => lost += 1,
+                (0xB80, _) => ("FREQ", signed(octaves / 8.0, 2)),
+                (0x950 | 0xAA0, _) => {
+                    let goal = (echo + end * amount * amount.abs()).clamp(0.001, 1.0);
+                    ("D TIME", (time_fader(goal) - time_fader(echo)) * end)
+                }
+                (_, Some((to, Travel))) => (*to, amount),
+                (_, Some((to, Octaves(start, full, curve)))) => {
+                    let at = |x: f64| root(x / full, *curve).min(1.0);
+                    (*to, (at(start + end * octaves) - at(*start)) * end)
+                }
+                _ => {
+                    lost += 1;
+                    continue;
+                }
+            };
+            s.route(from, to, amount);
+            if row == 0x9D0 && pulse {
+                s.route(from, "PW", amount);
             }
         }
     }
@@ -611,9 +661,9 @@ pub(crate) mod tests {
     fn deep_modulation_spills_into_the_matrix() {
         let mut file = sample();
         put(&mut file, PATCH + 0x8B8, 32_767);
-        // Pedal to cross modulation, bender to delay time.
-        put(&mut file, PATCH + 0x91A, 16_384);
-        put(&mut file, PATCH + 0x95C, 9_000);
+        // The pedal adds two octaves of cross modulation, a target nobody has seen in use is lost.
+        put(&mut file, PATCH + 0x91A, 4_096);
+        put(&mut file, PATCH + 0xA2A, 9_000);
         let preset = convert(&file, Path::new("x.s6"), &Library::default()).unwrap();
         check(&preset);
         assert_eq!(preset.params["vcf_env"], 1.0);
@@ -622,8 +672,48 @@ pub(crate) mod tests {
             route.map(|r| r.amount).unwrap_or_default()
         };
         assert!(amount("ENV 1", "FREQ") > 0.98);
-        assert!((amount("WHEEL", "X-MOD") - 0.5).abs() < 0.01);
+        assert!((amount("PEDAL", "X-MOD") - 0.5f32.sqrt()).abs() < 0.01);
         assert!(preset.notes.contains("One of its"));
+    }
+
+    #[test]
+    fn both_halves_of_the_bender_arrive() {
+        let mut file = sample();
+        // A second of delay modulation from a quarter second, down on the left and up on the right.
+        put(&mut file, DELAY + 2, 8_192);
+        put(&mut file, PATCH + 0x95C, 16_384);
+        put(&mut file, PATCH + 0x95E, 16_384);
+        put(&mut file, PATCH + 0xB1C, -8_192);
+        put(&mut file, PATCH + 0x8CC, 20_000);
+        put(&mut file, PATCH + 0x0C0, 10_000);
+        put(&mut file, PATCH + 0x0B6, 16_384);
+        let preset = convert(&file, Path::new("x.s6"), &Library::default()).unwrap();
+        check(&preset);
+        let amount = |from: &str, to: &str| {
+            let route = preset.matrix.iter().find(|r| r.from == from && r.to == to);
+            route.map(|r| r.amount).unwrap_or_default()
+        };
+        // Left: from 0.5 of the fader to 0. Right: from 0.5 to the root of a half.
+        assert!((amount("BEND L", "D TIME") - 0.5).abs() < 0.01);
+        assert!((amount("BEND R", "D TIME") - 0.207).abs() < 0.01);
+        assert!((amount("BEND L", "E1 D") + 0.25).abs() < 0.01);
+
+        // In step with the clock the same bends lead to other note lengths, in the same direction.
+        let mut synced = file.clone();
+        synced[PATCH + 0x888] = 1;
+        let synced = convert(&synced, Path::new("x.s6"), &Library::default()).unwrap();
+        for from in ["BEND L", "BEND R"] {
+            let route = synced
+                .matrix
+                .iter()
+                .find(|r| r.from == from && r.to == "D TIME");
+            assert!(route.is_some_and(|r| r.amount > 0.0), "{from}");
+        }
+
+        assert_eq!(preset.params["dds1_detune"], 0.6104);
+        assert_eq!(preset.params["lfo1_phase"], 0.3052);
+        assert_eq!(preset.params["env1_delay"], 0.1);
+        assert!(!preset.notes.contains("counterpart"));
     }
 
     #[test]
