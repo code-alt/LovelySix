@@ -1,7 +1,7 @@
 //! Starts LovelySix as an app.
 //!
 //! nih-plug's standalone wrapper does the work, but it assumes 48 kHz, takes no MIDI unless told
-//! to, and aborts if Windows returns a larger audio buffer than requested. This finds out what the
+//! to, and aborts if the system returns a larger audio buffer than requested. This finds out what the
 //! machine really offers and passes that on.
 
 use std::sync::atomic::Ordering::Relaxed;
@@ -15,6 +15,15 @@ use nih_plug::wrapper::standalone::nih_export_standalone_with_args;
 use crate::shared::STANDALONE_MIDI;
 use crate::window::{Remembered, STANDALONE};
 use crate::LovelySix;
+
+/// The system's own audio, by the name nih-plug has for it.
+const BACKEND: &str = if cfg!(target_os = "macos") {
+    "core-audio"
+} else if cfg!(windows) {
+    "wasapi"
+} else {
+    "alsa"
+};
 
 /// Smallest buffer to ask for, in samples.
 const PERIOD: u32 = 256;
@@ -33,7 +42,7 @@ COMMON OPTIONS:
     --sample-rate <HZ>        default: what the output is set to
     --period-size <SAMPLES>   default: the smallest that works
     --dpi-scale <FACTOR>      default: the display's own scaling and the last window size
-    --backend <NAME>          wasapi (default), jack, or dummy for no sound
+    --backend <NAME>          default: the system's own; jack, or dummy for no sound
 ";
 
 /// Value of `--name value`, `--name=value` or `-n value`.
@@ -54,7 +63,7 @@ fn find_output(name: Option<&str>) -> Result<cpal::Device, String> {
     match name {
         None => host
             .default_output_device()
-            .ok_or_else(|| "Windows has no audio output device.".to_string()),
+            .ok_or_else(|| "There is no audio output device.".to_string()),
         Some(name) => host
             .output_devices()
             .map_err(|e| e.to_string())?
@@ -119,7 +128,7 @@ fn choose_audio(args: &[String]) -> Result<Vec<String>, String> {
         let name = device.name().unwrap_or_default();
         return Err(format!(
             "\"{name}\" has {} channels and LovelySix needs a stereo output.\n\n\
-             Pick a stereo device in Windows sound settings, or start LovelySix with \
+             Pick a stereo device in the system's sound settings, or start LovelySix with \
              --output-device. Run it with --list to see the names.",
             native.channels()
         ));
@@ -205,9 +214,9 @@ pub fn run(mut args: Vec<String>) -> bool {
     let backend = option(&args, "--backend", "-b").map(str::to_lowercase);
     if backend.is_none() {
         // Without this the wrapper would try JACK first.
-        args.push("--backend=wasapi".to_string());
+        args.push(format!("--backend={BACKEND}"));
     }
-    if matches!(backend.as_deref(), None | Some("wasapi" | "auto")) {
+    if backend.is_none_or(|b| b == BACKEND || b == "auto") {
         match choose_audio(&args) {
             Ok(extra) => args.extend(extra),
             Err(problem) => {

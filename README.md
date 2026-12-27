@@ -1,6 +1,6 @@
 # LovelySix
 
-A binaural hybrid synthesizer for Windows, as a CLAP plugin, a VST3 plugin and a
+A binaural hybrid synthesizer for Windows and macOS, as a CLAP plugin, a VST3 plugin and a
 standalone app. It recreates the architecture and behaviour of the UDO Super 6 in original code:
 digital oscillators and modulation, an analog-style filter and amplifier, and voices that can play in
 pairs with the left and right ear running separately.
@@ -13,7 +13,10 @@ inspired it and which files it can read.
 
 ## Install
 
-Build it first (below), or take the three files from `target\bundled`.
+Download the ZIP for your system from the [releases page](https://github.com/code-alt/LovelySix/releases) and
+extract it.
+
+### Windows
 
 | File | Copy to | Used by |
 | --- | --- | --- |
@@ -22,16 +25,39 @@ Build it first (below), or take the three files from `target\bundled`.
 | `LovelySix.exe` | anywhere | runs by itself |
 
 Windows asks for administrator rights for the two system folders. From PowerShell started as
-administrator, in the project folder:
+administrator, in the extracted folder:
 
 ```powershell
 $vst3 = "$env:CommonProgramFiles\VST3"
 $clap = "$env:CommonProgramFiles\CLAP"
 New-Item -ItemType Directory -Force $vst3, $clap | Out-Null
 Remove-Item "$vst3\LovelySix.vst3" -Recurse -Force -ErrorAction SilentlyContinue
-Copy-Item target\bundled\LovelySix.vst3 $vst3 -Recurse
-Copy-Item target\bundled\LovelySix.clap $clap
+Copy-Item LovelySix.vst3 $vst3 -Recurse
+Copy-Item LovelySix.clap $clap
 ```
+
+The files are not signed, so Windows may warn when you first start the app: choose More info, then Run
+anyway.
+
+### macOS
+
+For macOS 11 or later, on Apple silicon and Intel. This version is built and tested automatically, but nobody
+has played it yet, so reports are welcome.
+
+| File | Copy to |
+| --- | --- |
+| `LovelySix.app` | `/Applications` |
+| `LovelySix.vst3` | `~/Library/Audio/Plug-Ins/VST3` |
+| `LovelySix.clap` | `~/Library/Audio/Plug-Ins/CLAP` |
+
+The files are not signed by a registered Apple developer, so macOS blocks them until you allow them. After
+copying, run this in Terminal for each one you use:
+
+```sh
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/LovelySix.vst3
+```
+
+There are no IMPORT buttons on the Mac: drop waveforms and patches on the panel instead.
 
 ### Ableton Live
 
@@ -51,7 +77,7 @@ For an MPE controller, turn on MPE both for the plugin in Live and with the MPE 
 
 ### Standalone
 
-Start `LovelySix.exe`. It plays through the default Windows output at that output's own sample rate and
+Start `LovelySix.exe`. It plays through the default output at that output's own sample rate and
 listens to every MIDI input. Without a MIDI keyboard:
 
 - click the keys on the panel (lower on a key plays harder), or
@@ -69,17 +95,18 @@ opening a DAW that needs the port.
 --sample-rate <HZ>        default: what the output is set to
 --period-size <SAMPLES>   default: the smallest that works
 --dpi-scale <FACTOR>      default: the display's own scaling, or less if the panel would not fit
---backend <NAME>          wasapi (default), jack, or dummy for no sound
+--backend <NAME>          default: the system's own; jack, or dummy for no sound
 ```
 
-The output has to be stereo. If Windows has it set to surround, the app says so and stops.
+The output has to be stereo. If the system has it set to surround, the app says so and stops.
 
-## Build on Windows
+## Build
 
 You need:
 
-1. [Rust](https://rustup.rs) for `x86_64-pc-windows-msvc` (the default).
-2. Visual Studio or its Build Tools with Desktop development with C++.
+1. [Rust](https://rustup.rs), a recent stable version.
+2. On Windows, Visual Studio or its Build Tools with Desktop development with C++. On a Mac, Xcode's
+   command line tools.
 
 ```powershell
 cargo xtask bundle lovelysix-plugin --release
@@ -166,7 +193,8 @@ the panel. LovelySix reads:
 - `.wav` files that hold a single cycle, up to 16,384 samples long;
 - `.ws6` files, the waveform format of the Super 6.
 
-They are copied to `%APPDATA%\LovelySix\waveforms`, one folder per pack, and stay there for every project
+They are copied to `%APPDATA%\LovelySix\waveforms` (on a Mac, `~/Library/Application Support/LovelySix/waveforms`),
+one folder per pack, and stay there for every project
 (`LOVELYSIX_WAVES` names another folder). Click one in the list to play it: DDS 1 switches to USER. With DDS 1
 on USER, the WAVE position of LFO 1 uses the same waveform. A click on the wave picture in the DDS 1 section
 opens the list as well.

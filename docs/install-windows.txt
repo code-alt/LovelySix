@@ -1,0 +1,14 @@
+LovelySix for Windows
+
+LovelySix.exe   the app. Runs from anywhere.
+LovelySix.vst3  for Ableton Live and other VST3 hosts. Copy the whole folder to
+                C:\Program Files\Common Files\VST3
+LovelySix.clap  for Bitwig Studio, REAPER and other CLAP hosts. Copy it to
+                C:\Program Files\Common Files\CLAP
+
+Then rescan plugins in your DAW.
+
+The files are not signed, so Windows may warn when you first start the app: choose
+More info, then Run anyway.
+
+Manual and source code: https://github.com/code-alt/LovelySix

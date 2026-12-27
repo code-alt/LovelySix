@@ -208,7 +208,7 @@ fn bend(value: f32) -> f32 {
 impl Plugin for LovelySix {
     const NAME: &'static str = "LovelySix";
     const VENDOR: &'static str = "LovelySix";
-    const URL: &'static str = "";
+    const URL: &'static str = env!("CARGO_PKG_REPOSITORY");
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 

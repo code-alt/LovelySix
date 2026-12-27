@@ -1,0 +1,21 @@
+LovelySix for macOS 11 or later, Apple silicon and Intel
+
+LovelySix.app   the app. Move it to Applications.
+LovelySix.vst3  for Ableton Live and other VST3 hosts. Copy it to
+                ~/Library/Audio/Plug-Ins/VST3
+LovelySix.clap  for Bitwig Studio, REAPER and other CLAP hosts. Copy it to
+                ~/Library/Audio/Plug-Ins/CLAP
+
+The files are not signed by a registered Apple developer, so macOS blocks them until you
+allow them. After copying, open Terminal and run the lines for the files you use:
+
+xattr -dr com.apple.quarantine /Applications/LovelySix.app
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/LovelySix.vst3
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/LovelySix.clap
+
+Then rescan plugins in your DAW.
+
+The Mac version is new and has only been tested automatically, not played by a person.
+To import waveforms or patches, drop the files or folders on the panel.
+
+Manual and source code: https://github.com/code-alt/LovelySix

@@ -13,6 +13,7 @@ version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 authors = ["code-alt"]
+repository = "https://github.com/code-alt/LovelySix"
 
 [workspace.dependencies]
 lovelysix-dsp = { path = "crates/lovelysix-dsp" }
