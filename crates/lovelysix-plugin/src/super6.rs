@@ -32,6 +32,13 @@ const DDS1_WAVE: usize = 0x4D80;
 const LFO1_WAVE: usize = 0x6D80;
 /// Pitch and cutoff steps per octave.
 const OCTAVE: f64 = 2_048.0;
+/// How far LFO 1 and DDS 2 swing, compared with the envelopes and the bender. Patches with cross
+/// modulation show it: it raises the pitch of DDS 1, and their authors tuned DDS 2 up to match. A
+/// quarter fits what they did, and turns wild vibratos into ordinary ones.
+const SWING: f64 = 0.25;
+/// TUNE of DDS 2 in unison, where the plain patches of every author gather, and its reach.
+const IN_TUNE: f64 = 16_082.0;
+const TUNE_SEMITONES: f64 = 10.08;
 
 /// Synced LFO 1 cycles in beats, longest at the bottom of the fader.
 const CYCLES: [f64; 16] = [
@@ -77,6 +84,11 @@ impl File<'_> {
 
     fn octaves(&self, at: usize) -> f64 {
         self.word(PATCH + at) / OCTAVE
+    }
+
+    /// The reach of LFO 1 or DDS 2 in octaves.
+    fn swing(&self, at: usize) -> f64 {
+        self.octaves(at) * SWING
     }
 
     fn switch(&self, at: usize) -> u8 {
@@ -286,8 +298,12 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
         }
     };
     s.label("dds1_wave", shape);
-    let shift = f.switch(0x883) as i64 - 2;
-    let octave = (f.switch(0x86C) as i64 - 3 + shift).clamp(-3, 2);
+    // The second lowest of the six ranges is where basses are, and the third where strings are, so
+    // the footages sound an octave higher there than their names say here.
+    let keys = f.switch(0x883) as i64 - 2;
+    let first = f.switch(0x86C) as i64 - 2;
+    let shift = keys.clamp(-3 - first, 2 - first);
+    let octave = (first + shift).clamp(-3, 2);
     s.whole("dds1_range", octave);
     s.pick("dds1_super", f.switch(0x861), &["OFF", "HALF", "FULL"]);
     let spread = f.part(0x8CC);
@@ -298,17 +314,21 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
     s.pick("dds2_wave", f.switch(0x866), &waves);
     s.number("dds2_width", (0.5 + 0.5 * spread.max(0.0)).min(0.98));
     s.pick("dds2_mode", f.switch(0x867), &["NORM", "X-FADE", "SYNC"]);
-    let tune = (f.word(PATCH + 0x8B4) - 16_384.0) / 16_384.0;
+    let tune = f.word(PATCH + 0x8B4);
     if f.switch(0x86D) == 0 {
         s.label("dds2_range", "LFO");
-        s.number("dds2_tune", tune * 12.0);
+        s.number("dds2_tune", (tune - 16_384.0) / 16_384.0 * 12.0);
         if f.on(0x870) {
             s.label("dds2_mode", "X-FADE");
         }
     } else {
-        let range = (f.switch(0x86D) as i64 - 1 + shift).clamp(0, 4) as u8;
-        s.pick("dds2_range", range, &["32'", "16'", "8'", "4'", "2'"]);
-        s.number("dds2_tune", tune * 10.0);
+        let wanted = f.switch(0x86D) as i64 + shift;
+        let range = wanted.clamp(0, 4);
+        s.pick("dds2_range", range as u8, &["32'", "16'", "8'", "4'", "2'"]);
+        let tune = (tune - IN_TUNE) / 16_384.0 * TUNE_SEMITONES;
+        // An octave beyond the switch may fit on the tuning, which keeps the interval.
+        let whole = tune + 12.0 * (wanted - range) as f64;
+        s.number("dds2_tune", if whole.abs() <= 12.0 { whole } else { tune });
     }
     s.fader("mix", f.part(0x8B0));
 
@@ -318,7 +338,7 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
         let pairs = |from| all.iter().map(|to| (from, *to)).collect::<Vec<_>>();
         let env = f.octaves(0x660).abs().max(f.octaves(0x662).abs());
         s.depth("mod_env1", env, 4.0, 2, &pairs("ENV 1"));
-        s.depth("mod_lfo1", f.octaves(0x088), 4.0, 3, &pairs("LFO 1"));
+        s.depth("mod_lfo1", f.swing(0x088), 4.0, 3, &pairs("LFO 1"));
     }
     let width = f.part(0x8A6);
     let source = match (f.on(0x878), f.on(0x879)) {
@@ -332,7 +352,7 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
         s.fader("mod_pwm", width);
         s.fader("mod_swm", width);
     }
-    s.fader("mod_cross", root(f.octaves(0x0D4) / 4.0, 2));
+    s.fader("mod_cross", root(f.swing(0x0D4) / 4.0, 2));
 
     // LFO 1.
     let sync = f.on(0x888);
@@ -366,7 +386,7 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
             s.fader("lfo1_rate", (8.644 + 9.966 * rate) / 18.61);
         } else {
             s.label("lfo1_range", "TRACK");
-            let semitones = f.octaves(0x0BA) * 12.0 - 36.0 + 12.0 * shift as f64;
+            let semitones = f.octaves(0x0BA) * 12.0 - 24.0 + 12.0 * shift as f64;
             s.fader("lfo1_rate", 0.5 + semitones / 120.0);
         }
         let audio = match (f.on(0x872), f.on(0x873)) {
@@ -434,9 +454,9 @@ pub fn convert(bytes: &[u8], path: &Path, library: &Library) -> Result<Preset, R
         s.label("vcf_env_source", label);
         s.depth("vcf_env", sweep, 8.0, 1, extra);
     }
-    let wobble = f.octaves(0x098);
+    let wobble = f.swing(0x098);
     s.depth("vcf_lfo1", wobble, 5.0, 2, &[("LFO 1", "FREQ")]);
-    let growl = f.octaves(0x0DC);
+    let growl = f.swing(0x0DC);
     s.depth("vcf_dds2", growl, 5.0, 2, &[("DDS 2", "FREQ")]);
 
     // Amplifier and envelopes. The level is matched by ear later on.
@@ -531,6 +551,8 @@ fn matrix(f: &File, s: &mut Sheet) -> usize {
         Travel,
         /// Octaves the fader starts from, those at its end, and its curve.
         Octaves(f64, f64, i32),
+        /// The same for the depth of LFO 1 or DDS 2.
+        Swing(f64, f64, i32),
     }
     use Law::*;
     let pulse = s.params.get("dds2_wave") == Some(&Value::from("PULSE"));
@@ -542,14 +564,14 @@ fn matrix(f: &File, s: &mut Sheet) -> usize {
         // Some targets have two rows, one for their button and one for their fader. Only one of the
         // two is in use.
         let to: Option<(&str, Law)> = match row {
-            0x910 | 0x9F0 => Some(("X-MOD", Octaves(f.octaves(0x0D4), 4.0, 2))),
+            0x910 | 0x9F0 => Some(("X-MOD", Swing(f.swing(0x0D4), 4.0, 2))),
             0x920 | 0xB10 => Some(("E1 D", Travel)),
             0x930 | 0xB70 => Some(("E2 R", Travel)),
             0x940 | 0xB90 => Some(("RES", Travel)),
             0x960 | 0xAB0 => Some(("D FEED", Travel)),
             0x970 | 0x9A0 => Some(("PHASE", Travel)),
             0x990 => Some(("L1 DLY", Travel)),
-            0x9B0 => Some(("DDS L1", Octaves(f.octaves(0x088), 4.0, 3))),
+            0x9B0 => Some(("DDS L1", Swing(f.swing(0x088), 4.0, 3))),
             0x9D0 => Some(("DETUNE", Travel)),
             0xA80 => Some(("MIX", Travel)),
             0xA90 => Some(("D LEVEL", Travel)),
@@ -560,8 +582,8 @@ fn matrix(f: &File, s: &mut Sheet) -> usize {
             0xB50 => Some(("E2 D", Travel)),
             0xB60 => Some(("E2 S", Travel)),
             0xBA0 => Some(("VCF ENV", Octaves(f.octaves(0x8B8), 8.0, 1))),
-            0xBB0 => Some(("VCF L1", Octaves(f.octaves(0x098), 5.0, 2))),
-            0xBC0 => Some(("VCF D2", Octaves(f.octaves(0x0DC), 5.0, 2))),
+            0xBB0 => Some(("VCF L1", Swing(f.swing(0x098), 5.0, 2))),
+            0xBC0 => Some(("VCF D2", Swing(f.swing(0x0DC), 5.0, 2))),
             0xBD0 => Some(("LEVEL", Travel)),
             0xBE0 => Some(("VCA L1", Octaves(f.octaves(0x0A8), 12_370.0 / OCTAVE, 1))),
             0xBF0 => Some(("E1 DLY", Travel)),
@@ -575,7 +597,9 @@ fn matrix(f: &File, s: &mut Sheet) -> usize {
             let signed = |x: f64, power: i32| root(x.abs(), power) * x.signum();
             // The left half of the bender counts downwards.
             let end = if from == "BEND L" { -1.0 } else { 1.0 };
-            let octaves = 16.0 * amount;
+            let own = if from == "DDS 2" { SWING } else { 1.0 };
+            let octaves = 16.0 * amount * own;
+            let law = to.as_ref().map(|(_, law)| law);
             let (to, amount) = match (row, &to) {
                 // Sources reach this one with different strength.
                 (0x900 | 0x980, _) => {
@@ -592,8 +616,10 @@ fn matrix(f: &File, s: &mut Sheet) -> usize {
                     ("D TIME", (time_fader(goal) - time_fader(echo)) * end)
                 }
                 (_, Some((to, Travel))) => (*to, amount),
-                (_, Some((to, Octaves(start, full, curve)))) => {
+                (_, Some((to, Octaves(start, full, curve) | Swing(start, full, curve)))) => {
                     let at = |x: f64| root(x / full, *curve).min(1.0);
+                    let swings = matches!(law, Some(Swing(..)));
+                    let octaves = if swings { octaves * SWING } else { octaves };
                     (*to, (at(start + end * octaves) - at(*start)) * end)
                 }
                 _ => {
@@ -682,9 +708,53 @@ pub(crate) mod tests {
         assert_eq!(preset.author, "XY");
         assert_eq!(preset.pack, "Mine");
         assert_eq!(preset.params["dds1_wave"], "SAW");
-        assert_eq!(preset.params["dds2_range"], "8'");
+        assert_eq!(preset.params["dds2_range"], "4'");
         assert_eq!(preset.wave, None);
         assert_eq!(preset.params["hpf_mode"], "OFF");
+    }
+
+    #[test]
+    fn both_oscillators_stay_together() {
+        let pitch = |one: u8, two: u8, keys: u8, tune: i16| {
+            let mut file = sample();
+            file[PATCH + 0x86C] = one;
+            file[PATCH + 0x86D] = two;
+            file[PATCH + 0x883] = keys;
+            put(&mut file, PATCH + 0x8B4, tune);
+            let preset = convert(&file, Path::new("x.s6"), &Library::default()).unwrap();
+            check(&preset);
+            let p = &preset.params;
+            let feet = ["32'", "16'", "8'", "4'", "2'"];
+            let two = feet.iter().position(|f| p["dds2_range"] == *f).unwrap();
+            let two = 12.0 * (two as f64 - 2.0) + p["dds2_tune"].as_f64().unwrap();
+            (12.0 * p["dds1_range"].as_f64().unwrap(), two)
+        };
+        // The same footage and TUNE in the middle is unison, wherever the keyboard is.
+        for keys in 0..5 {
+            for range in 1..=5 {
+                let (one, two) = pitch(range, range, keys, 16_082);
+                assert!((one - two).abs() < 0.01, "{range} {keys}: {one} {two}");
+            }
+        }
+        assert_eq!(pitch(2, 2, 2, 16_082).0, 0.0);
+        assert_eq!(pitch(1, 1, 1, 16_082).0, -24.0);
+        // A fifth, as patches called that have it.
+        let (one, two) = pitch(2, 2, 2, 27_600);
+        assert!((two - one - 7.0).abs() < 0.2, "{one} {two}");
+    }
+
+    #[test]
+    fn oscillators_and_lfo_swing_less_than_envelopes() {
+        let mut file = sample();
+        file[PATCH + 0x876] = 1;
+        file[PATCH + 0x877] = 1;
+        // An octave as stored is a vibrato of three semitones.
+        put(&mut file, PATCH + 0x088, 2_048);
+        put(&mut file, PATCH + 0x0D4, 8_192);
+        let preset = convert(&file, Path::new("x.s6"), &Library::default()).unwrap();
+        let octaves = |id: &str, power: i32| 4.0 * preset.params[id].as_f64().unwrap().powi(power);
+        assert!((octaves("mod_lfo1", 3) - 0.25).abs() < 0.001);
+        assert!((octaves("mod_cross", 2) - 1.0).abs() < 0.001);
     }
 
     #[test]
@@ -766,7 +836,7 @@ pub(crate) mod tests {
         let mut file = sample();
         put(&mut file, PATCH + 0x8B8, 32_767);
         // The pedal adds two octaves of cross modulation, a target nobody has seen in use is lost.
-        put(&mut file, PATCH + 0x91A, 4_096);
+        put(&mut file, PATCH + 0x91A, 16_384);
         put(&mut file, PATCH + 0xA2A, 9_000);
         let preset = convert(&file, Path::new("x.s6"), &Library::default()).unwrap();
         check(&preset);

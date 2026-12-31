@@ -236,7 +236,9 @@ Patches from older and newer firmware both work.
 Expect a relative, not a twin. UDO has not published the format, so it was worked out from the files and from
 panel readings other owners have posted, and it was not checked against the hardware by ear:
 
-- Switches, wave choice, ranges, tuning and most faders carry over directly.
+- Switches, wave choice and most faders carry over directly.
+- The octave, the middle of the DDS 2 tuning, and the strength of cross modulation, LFO 1 and DDS 2 modulation
+  were inferred from what makes a large set of patches play in tune and in a sensible register.
 - Envelope and glide times, the high-pass and the filter's key tracking are estimates.
 - The patch volume was not found in the files, so each patch is set to about the loudness of the factory
   presets.

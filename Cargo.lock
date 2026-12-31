@@ -1408,11 +1408,11 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lovelysix-dsp"
-version = "0.2.1"
+version = "0.2.2"
 
 [[package]]
 name = "lovelysix-plugin"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "baseview 0.1.0 (git+https://github.com/RustAudio/baseview.git?rev=9a0b42c09d712777b2edb4c5e0cb6baf21e988f0)",
  "cpal",
@@ -1432,7 +1432,7 @@ dependencies = [
 
 [[package]]
 name = "lovelysix-verify"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "hound",
  "lovelysix-dsp",
